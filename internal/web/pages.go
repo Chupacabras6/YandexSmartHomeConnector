@@ -620,7 +620,7 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, sess *session
 		if d.Source != config.SourceHomeConnectCloud && !local {
 			d.HaID = ""
 		}
-		if d.Source != config.SourceWLED && d.Source != config.SourceDeLonghi && !local && !tvSource(d.Source) {
+		if d.Source != config.SourceWLED && d.Source != config.SourceTwinkly && d.Source != config.SourceDeLonghi && !local && !tvSource(d.Source) {
 			d.Host = ""
 		}
 		if d.Source != config.SourceDeLonghi {

@@ -932,9 +932,17 @@ func TestStrip(t *testing.T) {
 func TestGarland(t *testing.T) {
 	g := twfake.New()
 	defer g.Close()
-	f := newFixture(t, "devices:\n  elka:\n    name: Ёлка\n    source: twinkly\n    host: \""+g.Host()+"\"\n")
+	f := newFixture(t, "")
 	f.writeUser(testPassword)
 	f.login()
+	f.get("/")
+	if status, _, _ := f.post("/devices", url.Values{
+		"id": {"elka"}, "name": {"Ёлка"}, "source": {"twinkly"}, "host": {g.Host()}}); status != http.StatusSeeOther {
+		t.Fatalf("добавление гирлянды: %d", status)
+	}
+	if host := f.config().Devices["elka"].Host; host != g.Host() {
+		t.Fatalf("адрес при добавлении: %q", host)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	defer func() {

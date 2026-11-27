@@ -172,3 +172,30 @@ func TestDashboard(t *testing.T) {
 		t.Fatalf("выражений в дашборде: %d", exprs)
 	}
 }
+
+// Суточный расход считается по тем же вызовам, что метрика Prometheus, и старые записи уходят.
+func TestSourceRequests24h(t *testing.T) {
+	oldNow := sourceRequestNow
+	defer func() { sourceRequestNow = oldNow }()
+	now := time.Now()
+	sourceRequestNow = func() time.Time { return now }
+	const source = "test-source-24h"
+	sourceRequestMu.Lock()
+	delete(sourceRequestLog, source)
+	sourceRequestMu.Unlock()
+
+	SourceRequest(source, "200")
+	now = now.Add(23 * time.Hour)
+	if got := SourceRequests24h(source); got != 1 {
+		t.Fatalf("через 23 часа: %d", got)
+	}
+	SourceRequest(source, "error")
+	now = now.Add(2 * time.Hour)
+	if got := SourceRequests24h(source); got != 1 {
+		t.Fatalf("первый запрос старше суток: %d", got)
+	}
+	now = now.Add(25 * time.Hour)
+	if got := SourceRequests24h(source); got != 0 {
+		t.Fatalf("все запросы старше суток: %d", got)
+	}
+}

@@ -2,14 +2,19 @@
 <div class="page-head"><h1>Приборы</h1><a class="button primary" href="#add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Добавить прибор</a></div>
 {{if .Rooms}}{{if .Problems}}<p class="attention" id="attention" data-problems="{{.ProblemList}}" data-filter aria-live="polite"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span>Показаны только приборы, которые требуют внимания · <span data-counts>{{or .Attention "сейчас таких нет"}}</span></span><a href="/">Показать все</a></p>
 {{else}}<p class="attention" id="attention" data-problems="{{.ProblemList}}" aria-live="polite"{{if not .Attention}} hidden{{end}}><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><a href="/?problems=1">Требует внимания · <span data-counts>{{.Attention}}</span></a></p>{{end}}
-<div id="list" data-stream="/stream">
-{{range .Rooms}}<section class="room">{{if .Room}}<h2>{{.Room}}</h2>{{else if gt (len $p.Data.Rooms) 1}}<h2>Без комнаты</h2>{{end}}
+<div class="device-filter"><label for="device-filter">Фильтр приборов</label><input id="device-filter" type="search" placeholder="Имя, комната, источник или состояние" autocomplete="off" data-device-filter></div>
+<p class="empty" id="devices-empty" hidden>Ничего не найдено. <a href="/">Сбросить фильтр</a></p>
+<div id="list" data-stream="/stream?v={{$p.Version}}">
+{{range .Rooms}}<section class="room">{{if or .Room (gt (len $p.Data.Rooms) 1)}}<div class="room-head">{{if .Room}}<h2>{{.Room}}</h2>
+<div class="room-actions"><details class="room-rename"><summary>Переименовать</summary><form method="post" action="/rooms/rename">{{template "keys" $p}}<input type="hidden" name="old_room" value="{{.Room}}"><label>Новое имя комнаты <input name="room" value="{{.Room}}" maxlength="64"></label><span class="hint">Пустое имя перенесёт приборы в «Без комнаты».</span><button>Сохранить</button></form></details>
+<form method="post" action="/rooms/off" class="room-off" data-room-off{{if .ConfirmOff}} data-confirm-room="{{.Room}}"{{end}}{{if not .CanOff}} hidden{{end}}><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="room" value="{{.Room}}"><button>Выключить всё</button></form></div>
+{{else}}<h2>Без комнаты</h2>{{end}}</div>{{end}}
 <div class="tiles">
-{{range .Devices}}<article class="tile {{.Tone}}" id="d-{{.ID}}"{{if and $p.Data.Problems (not .Problem)}} hidden{{end}}>
-<a class="tile-head" href="/devices/{{.ID}}"><svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"/></svg><span><span class="tile-name" translate="no">{{.Name}}</span><span class="tech">{{source .Source}}</span></span></a>
+{{range .Devices}}<article class="tile {{.Tone}}" id="d-{{.ID}}" data-problem="{{if .Problem}}1{{else}}0{{end}}"{{if and $p.Data.Problems (not .Problem)}} hidden{{end}}>
+<a class="tile-head tile-link" href="/devices/{{.ID}}"><svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"/></svg><span><span class="tile-name" translate="no">{{.Name}}</span><span class="tech">{{source .Source}}</span></span></a>
 <p class="state"><span class="chip {{.Tone}}">{{.State}}</span>{{with .Notice}}<span class="chip warn">{{.}}</span>{{end}}</p>
 <p class="vals"{{if not .Values}} hidden{{end}}>{{.Values}}</p>
-<div class="tile-foot"><form method="post" action="/devices/{{.ID}}/command"{{if not .Switch}} hidden{{end}}><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="type" value="devices.capabilities.on_off"><input type="hidden" name="instance" value="on"><input type="hidden" name="from" value="list"><button class="switch{{if .On}} on{{end}}" name="value" value="{{if .On}}false{{else}}true{{end}}" role="switch" aria-checked="{{.On}}"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span>{{if .On}}Выключить{{else}}Включить{{end}}</span></button></form>
+<div class="tile-foot"><form method="post" action="/devices/{{.ID}}/command"{{if .ConfirmPower}} data-confirm-power="{{.Name}}"{{end}}{{if not .Switch}} hidden{{end}}><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="type" value="devices.capabilities.on_off"><input type="hidden" name="instance" value="on"><input type="hidden" name="from" value="list"><button class="switch{{if .On}} on{{end}}" name="value" value="{{if .On}}false{{else}}true{{end}}" role="switch" aria-checked="{{.On}}"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span>{{if .On}}Выключить{{else}}Включить{{end}}</span></button></form>
 <a class="icon-link" href="/devices/{{.ID}}/info" title="Всё о приборе" aria-label="Всё о приборе"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></a></div>
 </article>{{end}}
 </div></section>{{end}}
@@ -23,7 +28,7 @@
 <label>Идентификатор в Алисе <input name="id" value="{{.FormID}}" maxlength="64" placeholder="из имени" data-slug data-taken="{{.Taken}}"> <span class="muted">латинские буквы, цифры, _ и -; потом не меняется</span></label>
 <label>Источник <select name="source">{{template "opts" .Sources}}</select></label>
 <div data-sources="demo"><label>Тип демо-прибора <select name="demo">{{template "opts" .DemoKinds}}</select></label></div>
-<div data-sources="wled homeconnect-local delonghi webos samsung-tv"><label>Адрес в домашней сети <input name="host" value="{{.Form.Host}}" maxlength="261" placeholder="192.168.1.50 или wled.local"> <span class="muted">кофемашине и телевизору - только IP; <a href="/connections#discovery">найти в сети</a></span></label></div>
+<div data-sources="wled homeconnect-local delonghi webos samsung-tv twinkly"><label>Адрес в домашней сети <input name="host" value="{{.Form.Host}}" maxlength="261" placeholder="192.168.1.50 или wled.local"> <span class="muted">кофемашине, телевизору и гирлянде - только IP; <a href="/connections#discovery">найти в сети</a></span></label></div>
 <div data-sources="webos samsung-tv"><label>MAC телевизора <input name="mac" value="{{.Form.MAC}}" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF"> <span class="muted">пусто - шлюз узнает его у включённого телевизора</span></label>
 <label>Широковещательный адрес для включения <input name="broadcast" value="{{.Form.Broadcast}}" maxlength="15" placeholder="255.255.255.255"> <span class="muted">например 192.168.1.255</span></label></div>
 <div data-sources="smartthings"><label>Устройство аккаунта SmartThings {{if .STIDs}}<select name="device_id" data-fill-name>{{template "opts" .STIDs}}</select>{{else}}<input name="device_id" value="{{.Form.DeviceID}}" maxlength="64" placeholder="deviceId"> <span class="muted">список устройств появится на странице «Подключения»</span>{{end}}</label>

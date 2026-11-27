@@ -296,8 +296,33 @@ function stateChips(tone, text, notice) {
   return notice ? [chip(tone, text), chip("warn", notice)] : [chip(tone, text)];
 }
 
+// bindStream наблюдает за потоком SSE: событие reload от шлюза (настройки изменились,
+// страница открыта по старой версии) перезагружает страницу; обрыв потока показывает
+// полосу «нет связи со шлюзом», а восстановление её прячет.
+function bindStream(source) {
+  source.addEventListener("reload", () => location.reload());
+  source.onerror = () => {
+    if (document.getElementById("conn-lost")) {
+      return;
+    }
+    const p = document.createElement("p");
+    p.className = "attention";
+    p.id = "conn-lost";
+    p.setAttribute("role", "alert");
+    p.textContent = tr("Нет связи со шлюзом: данные на странице могут устареть. Если страница долго не обновляется, войдите заново.");
+    document.querySelector("main").prepend(p);
+  };
+  source.onopen = () => {
+    const p = document.getElementById("conn-lost");
+    if (p) {
+      p.remove();
+    }
+  };
+}
+
 function bindLive(live) {
   const source = new EventSource(live.dataset.stream);
+  bindStream(source);
   source.addEventListener("state", (e) => {
     const s = JSON.parse(e.data);
     document.querySelectorAll("[data-online]").forEach((el) => el.replaceChildren(...stateChips(s.tone, s.summary, s.notice)));
@@ -347,49 +372,107 @@ function setSwitch(button, on) {
   button.querySelector("span").textContent = on ? tr("Выключить") : tr("Включить");
 }
 
-// Кнопка питания на плитке - без перезагрузки страницы. Кнопка сразу показывает новое
-// положение, а пока команда в пути - кольцо ожидания. Если прибор не выполнил команду, кнопка
-// возвращается, а под плиткой - причина. Без скрипта форма отправляется как обычно.
-function bindSwitch(form) {
+// Команду питания прибора с соответствующей настройкой владелец подтверждает до отправки.
+function bindPowerConfirm(form) {
+  form.addEventListener("submit", (e) => {
+    const name = form.dataset.confirmPower;
+    if (name && !window.confirm(trf("Подтвердить команду питания прибора «%s»?", name))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  });
+}
+
+// sendSwitch отправляет питание плитки без перезагрузки и показывает итог на этой плитке.
+// Её же использует групповое выключение: у каждого прибора виден свой результат.
+async function sendSwitch(form) {
   const button = form.querySelector("button.switch");
-  if (!button || !window.fetch) {
+  if (!button || form.dataset.busy) {
+    return;
+  }
+  const on = button.value === "true";
+  const body = new URLSearchParams(new FormData(form));
+  body.set("value", button.value);
+  form.dataset.busy = "1";
+  setSwitch(button, on);
+  button.classList.add("pending");
+  const tile = form.closest(".tile");
+  tile.querySelectorAll(".flash").forEach((el) => el.remove());
+  let reason = "";
+  try {
+    const resp = await fetch(form.action, { method: "POST", body, headers: { Accept: "application/json" }, credentials: "same-origin" });
+    const r = await resp.json();
+    if (!r.ok) {
+      reason = r.text;
+    }
+  } catch (err) {
+    reason = tr("Не выполнено: шлюз не ответил.");
+  }
+  button.classList.remove("pending");
+  delete form.dataset.busy;
+  if (reason) {
+    setSwitch(button, !on);
+    const p = document.createElement("p");
+    p.className = "flash err";
+    p.setAttribute("role", "status");
+    p.textContent = reason;
+    tile.append(p);
+  }
+}
+
+// Кнопка питания на плитке - без перезагрузки страницы. Без скрипта форма отправляется как обычно.
+function bindSwitch(form) {
+  if (!form.querySelector("button.switch") || !window.fetch) {
     return;
   }
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     // Общая отправка форм (bindForms) не нужна: страница не уходит.
     e.stopPropagation();
+    await sendSwitch(form);
+  });
+}
+
+// updateRoomOff показывает групповую кнопку, только когда в комнате есть что выключить.
+function updateRoomOff(room) {
+  const off = room.querySelector(":scope > .room-head form[data-room-off]");
+  if (!off) {
+    return;
+  }
+  const any = Array.from(room.querySelectorAll(".tile-foot form")).some((form) => {
+    const button = form.querySelector("button.switch");
+    return !form.hidden && button && button.value === "false";
+  });
+  off.hidden = !any;
+}
+
+// «Выключить всё» посылает команду каждому включённому прибору комнаты. Если хотя бы один
+// требует подтверждения, спрашиваем один раз. Без скрипта эту операцию выполняет сам шлюз.
+function bindRoomOff(form) {
+  if (!window.fetch) {
+    return;
+  }
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     if (form.dataset.busy) {
       return;
     }
-    const on = button.value === "true";
-    const body = new URLSearchParams(new FormData(form));
-    body.set("value", button.value);
+    const name = form.dataset.confirmRoom;
+    if (name && !window.confirm(trf("Выключить все включённые приборы в комнате «%s»?", name))) {
+      return;
+    }
+    const room = form.closest(".room");
+    const forms = Array.from(room.querySelectorAll(".tile-foot form")).filter((item) => {
+      const button = item.querySelector("button.switch");
+      return !item.hidden && !item.dataset.busy && button && button.value === "false";
+    });
     form.dataset.busy = "1";
-    setSwitch(button, on);
-    button.classList.add("pending");
-    const tile = form.closest(".tile");
-    tile.querySelectorAll(".flash").forEach((el) => el.remove());
-    let reason = "";
-    try {
-      const resp = await fetch(form.action, { method: "POST", body, headers: { Accept: "application/json" }, credentials: "same-origin" });
-      const r = await resp.json();
-      if (!r.ok) {
-        reason = r.text;
-      }
-    } catch (err) {
-      reason = tr("Не выполнено: шлюз не ответил.");
-    }
-    button.classList.remove("pending");
+    form.querySelector("button").disabled = true;
+    await Promise.all(forms.map(sendSwitch));
     delete form.dataset.busy;
-    if (reason) {
-      setSwitch(button, !on);
-      const p = document.createElement("p");
-      p.className = "flash err";
-      p.setAttribute("role", "status");
-      p.textContent = reason;
-      tile.append(p);
-    }
+    form.querySelector("button").disabled = false;
+    updateRoomOff(room);
   });
 }
 
@@ -416,12 +499,35 @@ function updateAttention(bar, rows) {
   bar.hidden = !filter && parts.length === 0;
 }
 
+// Фильтр складывается с серверным фильтром «требует внимания»: прибор должен пройти оба.
+// Ищем по всему тексту плитки: там имя, комната, источник, состояние и показания.
+function filterDevices() {
+  const input = document.querySelector("[data-device-filter]");
+  const list = document.getElementById("list");
+  if (!input || !list) {
+    return;
+  }
+  const query = input.value.trim().toLocaleLowerCase();
+  const bar = document.getElementById("attention");
+  const problems = bar && bar.hasAttribute("data-filter");
+  let shown = 0;
+  list.querySelectorAll(".tile").forEach((tile) => {
+    const match = (!problems || tile.dataset.problem === "1") &&
+      (!query || tile.textContent.toLocaleLowerCase().includes(query));
+    tile.hidden = !match;
+    if (match) {
+      shown++;
+    }
+  });
+  document.getElementById("devices-empty").hidden = shown !== 0;
+}
+
 // Список приборов: поток SSE присылает состояние всех приборов, метки и кнопки питания на
 // плитках обновляются на месте.
 function bindDevices(list) {
   const source = new EventSource(list.dataset.stream);
+  bindStream(source);
   const bar = document.getElementById("attention");
-  const filter = bar && bar.hasAttribute("data-filter");
   source.addEventListener("list", (e) => {
     const rows = JSON.parse(e.data);
     if (bar) {
@@ -434,9 +540,7 @@ function bindDevices(list) {
       }
       tile.classList.remove("run", "idle", "off", "warn", "err");
       tile.classList.add(d.tone);
-      if (filter) {
-        tile.hidden = !d.problem;
-      }
+      tile.dataset.problem = d.problem ? "1" : "0";
       tile.querySelector(".state").replaceChildren(...stateChips(d.tone, d.state, d.notice));
       const vals = tile.querySelector(".vals");
       vals.textContent = d.values;
@@ -447,6 +551,8 @@ function bindDevices(list) {
         setSwitch(form.querySelector("button"), d.on);
       }
     });
+    list.querySelectorAll(".room").forEach(updateRoomOff);
+    filterDevices();
   });
 }
 
@@ -856,7 +962,11 @@ window.addEventListener("hashchange", () => reveal(target()));
 document.querySelectorAll("input[list]").forEach(bindChoices);
 document.querySelectorAll("[data-hint]").forEach(bindHint);
 document.querySelectorAll("form[data-names]").forEach(bindNames);
+document.querySelectorAll("form[data-confirm-power]").forEach(bindPowerConfirm);
 document.querySelectorAll(".tile-foot form").forEach(bindSwitch);
+document.querySelectorAll("form[data-room-off]").forEach(bindRoomOff);
+document.querySelectorAll("[data-device-filter]").forEach((input) => input.addEventListener("input", filterDevices));
+filterDevices();
 document.querySelectorAll("[data-result]").forEach(bindResult);
 document.querySelectorAll(".wrap > table").forEach(bindCards);
 document.querySelectorAll("[data-copy]").forEach(bindCopy);
@@ -870,6 +980,7 @@ document.querySelectorAll("select[data-lang-select]").forEach(bindLang);
 // bindMqtt обновляет страницу брокера из потока без перезагрузки.
 function bindMqtt(el) {
   const source = new EventSource(el.dataset.mqttStream);
+  bindStream(source);
   source.addEventListener("mqtt", (e) => {
     const s = JSON.parse(e.data);
     fill(document.getElementById("mqtt-clients"), s.clients, tr("Клиентов нет."), 5, (row, c) => {

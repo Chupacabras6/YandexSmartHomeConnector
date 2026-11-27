@@ -21,26 +21,38 @@ type actionRow struct {
 }
 
 type actionsView struct {
-	// Name - прибор, действия которого показаны; пусто - все приборы.
-	Name string
-	Rows []actionRow
+	// ID и Name - прибор, действия которого показаны; пусто - все приборы.
+	ID, Name           string
+	Initiator, Outcome string
+	Rows               []actionRow
 }
 
-// actionsPage - журнал действий всех приборов, а с ?device=<id> - одного.
+// actionsPage - журнал действий с фильтрами по прибору, инициатору и итогу.
 func (s *Server) actionsPage(w http.ResponseWriter, r *http.Request, sess *session) {
 	cfg, _ := s.file.Current()
 	var v actionsView
-	id := r.URL.Query().Get("device")
-	if id != "" {
-		dc, ok := cfg.Devices[id]
+	v.ID = r.URL.Query().Get("device")
+	if v.ID != "" {
+		dc, ok := cfg.Devices[v.ID]
 		if !ok {
 			s.notFound(w, sess)
 			return
 		}
 		v.Name = dc.Name
 	}
+	v.Initiator = r.URL.Query().Get("initiator")
+	if _, ok := initiatorNames[v.Initiator]; !ok {
+		v.Initiator = ""
+	}
+	v.Outcome = r.URL.Query().Get("outcome")
+	if v.Outcome != "ok" && v.Outcome != "failed" {
+		v.Outcome = ""
+	}
 	unitsOf := map[string]map[string]string{}
-	for _, a := range s.gw.Actions(id) {
+	for _, a := range s.gw.Actions(v.ID) {
+		if v.Initiator != "" && a.Initiator != v.Initiator || v.Outcome == "ok" && a.Code != "" || v.Outcome == "failed" && a.Code == "" {
+			continue
+		}
 		// Запись удалённого прибора база стирает не сразу.
 		dc, ok := cfg.Devices[a.Device]
 		if !ok {

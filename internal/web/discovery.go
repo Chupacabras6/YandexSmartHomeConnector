@@ -132,6 +132,10 @@ func (s *Server) knownMAC(id string, d config.Device) string {
 		if t, ok := s.gw.Television(id); ok {
 			return t.Link().MAC
 		}
+	case config.SourceTwinkly:
+		if g, ok := s.gw.Garland(id); ok {
+			return g.MAC()
+		}
 	}
 	return ""
 }
@@ -186,7 +190,8 @@ func (s *Server) foundAt(raw string) (discovery.Found, bool) {
 
 // foundNames - имя нового прибора, если находка своего не сообщила.
 var foundNames = map[string]string{config.SourceWLED: "Лента", config.SourceSamsungTV: "Телевизор",
-	config.SourceWebOS: "Телевизор", config.SourceHomeConnectLocal: "Прибор Home Connect", config.SourceDeLonghi: "Кофемашина"}
+	config.SourceWebOS: "Телевизор", config.SourceHomeConnectLocal: "Прибор Home Connect", config.SourceDeLonghi: "Кофемашина",
+	config.SourceTwinkly: "Гирлянда"}
 
 // foundForm - форма добавления прибора по находке поиска.
 func foundForm(f discovery.Found) config.Device {

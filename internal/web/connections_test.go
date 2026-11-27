@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"hcgateway/internal/config"
 	"hcgateway/internal/hcapi"
 	"hcgateway/internal/hccloud"
+	"hcgateway/internal/metrics"
 	"hcgateway/internal/smartthings/stfake"
 )
 
@@ -316,5 +318,19 @@ func TestTwinDevice(t *testing.T) {
 	}
 	if got := twinDevice(cfg, "111", config.SourceHomeConnectCloud); got != "" {
 		t.Errorf("другой прибор: %q", got)
+	}
+}
+
+// На карточке и в разделе Home Connect виден суточный расход из общего учёта запросов.
+func TestHomeConnectUsage(t *testing.T) {
+	f := newFixture(t, demoConfig)
+	f.writeUser(testPassword)
+	f.login()
+	before := metrics.SourceRequests24h(hcapi.SourceName)
+	metrics.SourceRequest(hcapi.SourceName, "200")
+	_, body := f.get("/connections")
+	want := "Запросов к Home Connect за 24 часа: " + strconv.Itoa(before+1) + " из 1000."
+	if !strings.Contains(body, want) || !strings.Contains(body, `запросов за 24 часа: `+strconv.Itoa(before+1)+` из 1000`) {
+		t.Fatal("суточный расход не показан")
 	}
 }

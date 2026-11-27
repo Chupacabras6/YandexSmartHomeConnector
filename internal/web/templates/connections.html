@@ -3,7 +3,8 @@
 {{define "regions"}}<label>Регион аккаунта <select name="region">{{range .}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
 
 {{define "content"}}{{$p := .}}{{with .Data}}{{$d := .}}
-<h1>Подключения</h1>
+<div class="page-head"><h1>Подключения</h1><a class="button" href="/connections/backup">Скачать копию настроек</a></div>
+<p class="muted">В ZIP входят настройки без секретов и список файлов data_dir с датами и размерами, без их содержимого.</p>
 {{with .Steps}}<section class="field" id="todo"><h2>Что ещё настроить</h2>
 <ol>{{range .}}<li>{{.Text}} <a href="{{.Link}}">Перейти</a></li>{{end}}</ol></section>{{end}}
 <div class="conn-grid">{{range .Summary}}{{$c := .}}<article class="card {{.Tone}}">
@@ -51,6 +52,8 @@
 
 <details class="field" id="homeconnect"{{if .Open.homeconnect}} open{{end}}><summary><h2>Home Connect</h2></summary>{{$f := index .Flow "homeconnect"}}{{with .HC}}
 <p>Облако Home Connect управляет приборами Bosch и Siemens без ключей. Нужно приложение с Device Flow на портале разработчика Home Connect или токен приложения Home Connect из раздела «Home Connect в домашней сети».</p>
+<p{{if .UsageWarn}} class="notice"{{end}}>Запросов к Home Connect за 24 часа: {{.Usage}} из 1000.{{if .UsageWarn}} Лимит близок к концу.{{end}}</p>
+<p class="muted">Счётчик хранится в памяти шлюза и после перезапуска начинается заново.</p>
 {{with .Saved}}<p class="notice">Вход по токену приложения Home Connect: регион {{.Region}}. Адрес облака и приложение ниже для него не используются.</p>{{end}}
 <details class="step{{if (index $f 0).Done}} done{{end}}" id="homeconnect-app"{{if (index $f 0).Open}} open{{end}}>{{template "step" (stepOf 1 "Приложение на портале Home Connect" (index $f 0))}}
 <form method="post" action="/connections/homeconnect">{{template "keys" $p}}

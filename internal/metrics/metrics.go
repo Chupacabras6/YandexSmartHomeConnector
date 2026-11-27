@@ -217,9 +217,43 @@ func ConfigSave(result string) {
 	configSaves.WithLabelValues(result).Inc()
 }
 
+var (
+	sourceRequestMu  sync.Mutex
+	sourceRequestLog = map[string][]time.Time{}
+	sourceRequestNow = time.Now
+)
+
 // SourceRequest считает запрос к облаку источника. code - статус HTTP или error при сбое сети.
 func SourceRequest(source, code string) {
 	sourceRequests.WithLabelValues(source, code).Inc()
+	sourceRequestMu.Lock()
+	defer sourceRequestMu.Unlock()
+	now := sourceRequestNow()
+	sourceRequestLog[source] = append(sourceRequestLog[source], now)
+	pruneSourceRequestsLocked(source, now)
+}
+
+// SourceRequests24h возвращает число запросов источника за последние 24 часа с запуска шлюза.
+func SourceRequests24h(source string) int {
+	sourceRequestMu.Lock()
+	defer sourceRequestMu.Unlock()
+	return pruneSourceRequestsLocked(source, sourceRequestNow())
+}
+
+func pruneSourceRequestsLocked(source string, now time.Time) int {
+	cutoff := now.Add(-24 * time.Hour)
+	list := sourceRequestLog[source]
+	first := 0
+	for first < len(list) && !list[first].After(cutoff) {
+		first++
+	}
+	list = append([]time.Time(nil), list[first:]...)
+	if len(list) == 0 {
+		delete(sourceRequestLog, source)
+	} else {
+		sourceRequestLog[source] = list
+	}
+	return len(list)
 }
 
 // SourceConnected отмечает, подключён ли поток событий источника. device пустой, если поток

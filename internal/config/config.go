@@ -61,11 +61,12 @@ const (
 	SourceSamsungTV        = "samsung-tv"
 	SourceSmartThings      = "smartthings"
 	SourcePolaris          = "polaris"
+	SourceTwinkly          = "twinkly"
 )
 
 // Sources - допустимые значения source.
 var Sources = []string{SourceDemo, SourceHomeConnectCloud, SourceHomeConnectLocal, SourceWLED, SourceThinQ, SourceDeLonghi,
-	SourceWebOS, SourceSamsungTV, SourceSmartThings, SourcePolaris}
+	SourceWebOS, SourceSamsungTV, SourceSmartThings, SourcePolaris, SourceTwinkly}
 
 // polarisIDRe - идентификатор прибора Polaris из топика: <mac> или, у старых прошивок, <тип>/<id>.
 var polarisIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}(/[A-Za-z0-9_-]{1,64})?$`)
@@ -275,6 +276,8 @@ type Device struct {
 	Room string `yaml:"room,omitempty"`
 	// Icon - значок прибора в интерфейсе из Icons; пусто - по типу прибора.
 	Icon string `yaml:"icon,omitempty"`
+	// ConfirmPower - спрашивать подтверждение команд питания в вебе; на команды Алисы не влияет.
+	ConfirmPower bool `yaml:"confirm_power,omitempty"`
 	// Source - откуда шлюз берёт прибор, одно из Sources. Если не задан, а Demo задан, - SourceDemo.
 	Source string `yaml:"source,omitempty"`
 	// Demo - тип демо-прибора из appliance.DemoKinds, только для SourceDemo.
@@ -285,6 +288,8 @@ type Device struct {
 	Host string `yaml:"host,omitempty"`
 	// Presets - номер пресета WLED -> сцена Алисы, только для SourceWLED.
 	Presets map[int]string `yaml:"presets,omitempty"`
+	// Movies - unique_id фильма гирлянды Twinkly -> сцена Алисы, только для SourceTwinkly.
+	Movies map[string]string `yaml:"movies,omitempty"`
 	// DeviceID - deviceId прибора в ThinQ или устройства в SmartThings.
 	DeviceID string `yaml:"device_id,omitempty"`
 	// Location - камера прибора ThinQ из его профиля, например FREEZER, или компонент
@@ -502,6 +507,9 @@ func (c *Config) validate() error {
 		if err := checkStrip(id, &d); err != nil {
 			return err
 		}
+		if err := checkTwinkly(id, &d); err != nil {
+			return err
+		}
 		if err := checkCloudDevice(id, &d, thinqIDs); err != nil {
 			return err
 		}
@@ -561,8 +569,50 @@ func checkStrip(id string, d *Device) error {
 	return nil
 }
 
+// movieIDRe - unique_id фильма гирлянды Twinkly, UUID заглавными: по нему сцена переживает
+// перезапись фильма на гирлянде.
+var movieIDRe = regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`)
+
 // hostSources - источники с адресом прибора в домашней сети.
-var hostSources = []string{SourceWLED, SourceHomeConnectLocal, SourceDeLonghi, SourceWebOS, SourceSamsungTV}
+var hostSources = []string{SourceWLED, SourceHomeConnectLocal, SourceDeLonghi, SourceWebOS, SourceSamsungTV, SourceTwinkly}
+
+// checkTwinkly проверяет поля гирлянды Twinkly. Адрес - только частный IP: гирлянде уходит
+// её токен, а имя в DNS может указать на чужой компьютер. unique_id фильмов приводится к
+// заглавным.
+func checkTwinkly(id string, d *Device) error {
+	if d.Source != SourceTwinkly {
+		if d.Movies != nil {
+			return fmt.Errorf("devices.%s.movies: задаётся только для источника %s", id, SourceTwinkly)
+		}
+		return nil
+	}
+	if !privateHost(d.Host) {
+		return fmt.Errorf("devices.%s.host: нужен IP гирлянды в домашней сети, порт по желанию", id)
+	}
+	if len(d.Movies) == 0 {
+		return nil
+	}
+	// unique_id приводится к заглавным: гирлянда сообщает его заглавными.
+	movies := make(map[string]string, len(d.Movies))
+	for uid, scene := range d.Movies {
+		movies[strings.ToUpper(uid)] = scene
+	}
+	d.Movies = movies
+	scenes := map[string]string{}
+	for _, uid := range slices.Sorted(maps.Keys(d.Movies)) {
+		scene := d.Movies[uid]
+		switch {
+		case !movieIDRe.MatchString(uid):
+			return fmt.Errorf("devices.%s.movies: unique_id %q, нужен UUID вида ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9", id, uid)
+		case !slices.Contains(alice.ColorScenes, scene):
+			return fmt.Errorf("devices.%s.movies: сцена %q, допустимо %v", id, scene, alice.ColorScenes)
+		case scenes[scene] != "":
+			return fmt.Errorf("devices.%s.movies: сцена %s у двух фильмов", id, scene)
+		}
+		scenes[scene] = uid
+	}
+	return nil
+}
 
 // checkCloudDevice проверяет deviceId и камеру прибора ThinQ или компонент устройства
 // SmartThings: одна пара - у одного прибора. Компонент main шлюз хранит пустым: это то же
@@ -842,6 +892,8 @@ func (c *Config) ValidateServe() error {
 			}
 		case SourceWebOS, SourceSamsungTV:
 			// Разрешение телевизор спрашивает на экране при первом подключении.
+		case SourceTwinkly:
+			// Секрета у гирлянды нет: шлюз входит сам при первом опросе.
 		case SourceSmartThings:
 			if !c.SmartThings.Ready() {
 				return fmt.Errorf("devices.%s: источнику %s нужны smartthings.client_id и client_secret", id, d.Source)
@@ -905,4 +957,25 @@ func (c *Config) marshal() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// backupSecret - заглушка вместо секрета в выгружаемой копии настроек.
+const backupSecret = "REPLACE_WITH_SECRET"
+
+// MarshalBackup возвращает YAML настроек без секретов. Идентификаторы, адреса, приборы и
+// профили сохраняются; каждый заданный пароль или токен заменяется одинаковой заглушкой.
+func (c *Config) MarshalBackup() ([]byte, error) {
+	v := c.Clone()
+	for _, secret := range []*string{&v.Metrics.Token, &v.MQTT.Password, &v.HomeConnect.ClientSecret,
+		&v.ThinQ.PAT, &v.SmartThings.ClientSecret, &v.Yandex.ClientSecret, &v.Yandex.CallbackToken} {
+		if *secret != "" {
+			*secret = backupSecret
+		}
+	}
+	data, err := v.marshal()
+	if err != nil {
+		return nil, err
+	}
+	header := "# Копия настроек hcgateway без секретов. Замените REPLACE_WITH_SECRET перед восстановлением.\n"
+	return bytes.Replace(data, []byte(savedHeader), []byte(header), 1), nil
 }

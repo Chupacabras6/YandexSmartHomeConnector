@@ -8,7 +8,7 @@
 <a href="/devices/{{.ID}}/info" class="on" aria-current="page">Всё о приборе</a>
 <a href="/actions?device={{.ID}}">Действия прибора</a>
 </nav>
-<div data-stream="/devices/{{.ID}}/stream">
+<div data-stream="/devices/{{.ID}}/stream?v={{$p.Version}}">
 <section class="field"><h2>Прибор</h2>
 <table>
 <tr><th>Состояние</th><td class="state" data-online><span class="chip {{.Live.Tone}}">{{.Live.Summary}}</span>{{with .Live.Notice}}<span class="chip warn">{{.}}</span>{{end}}</td></tr>

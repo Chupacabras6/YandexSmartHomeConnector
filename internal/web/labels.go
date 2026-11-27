@@ -31,6 +31,7 @@ var sourceNames = map[string]string{
 	config.SourceSamsungTV:        "телевизор Samsung",
 	config.SourceSmartThings:      "SmartThings",
 	config.SourcePolaris:          "Polaris",
+	config.SourceTwinkly:          "гирлянда Twinkly",
 }
 
 // typeNames - типы приборов Home Connect, LG ThinQ и De'Longhi.

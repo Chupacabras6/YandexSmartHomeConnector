@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -73,6 +75,7 @@ devices:
   demo-oven:
     name: Духовка
     room: Кухня
+    confirm_power: true
     demo: Oven
     profile:
       default_program: Cooking.Oven.Program.HeatingMode.PizzaSetting
@@ -94,7 +97,7 @@ func TestLoadServe(t *testing.T) {
 		t.Fatalf("умолчания: %+v", cfg)
 	}
 	d := cfg.Devices["demo-oven"]
-	if d.Source != SourceDemo || d.Demo != "Oven" || d.Profile.DefaultProgram != "Cooking.Oven.Program.HeatingMode.PizzaSetting" {
+	if d.Source != SourceDemo || d.Demo != "Oven" || !d.ConfirmPower || d.Profile.DefaultProgram != "Cooking.Oven.Program.HeatingMode.PizzaSetting" {
 		t.Fatalf("прибор: %+v", d)
 	}
 	if cfg.Profiles["Dishwasher"].DefaultProgram != "Dishcare.Dishwasher.Program.Eco50" {
@@ -418,6 +421,42 @@ devices:
 	}
 }
 
+// Гирлянда Twinkly: адрес - частный IP, unique_id фильмов приводится к заглавным,
+// сцены - только из списка Яндекса и по одной на фильм.
+func TestLoadTwinkly(t *testing.T) {
+	cfg, err := parse([]byte(`devices:
+  elka:
+    name: Ёлка
+    source: twinkly
+    host: 192.168.101.61
+    movies:
+      abb1cce1-b29b-4ee9-afdd-4452ec46cde9: party
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := cfg.Devices["elka"]; d.Movies["ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9"] != "party" {
+		t.Fatalf("movies: %v", d.Movies)
+	}
+	if err := cfg.ValidateServe(); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"имя вместо IP":    "devices:\n  g: {name: G, source: twinkly, host: twinkly.local}\n",
+		"публичный IP":     "devices:\n  g: {name: G, source: twinkly, host: 8.8.8.8}\n",
+		"без адреса":       "devices:\n  g: {name: G, source: twinkly}\n",
+		"не UUID":          "devices:\n  g: {name: G, source: twinkly, host: 192.168.1.7, movies: {abc: party}}\n",
+		"не сцена Яндекса": "devices:\n  g: {name: G, source: twinkly, host: 192.168.1.7, movies: {ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9: newyear}}\n",
+		"сцена дважды": "devices:\n  g: {name: G, source: twinkly, host: 192.168.1.7, movies: " +
+			"{ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9: party, 6993DA61-0BC8-431E-A366-936FFEA4095A: party}}\n",
+		"movies не гирлянде": "devices:\n  s: {name: S, source: wled, host: 192.168.1.5, movies: {ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9: party}}\n",
+	} {
+		if _, err := parse([]byte(text)); err == nil {
+			t.Errorf("%s: настройки приняты", name)
+		}
+	}
+}
+
 // Сеть поиска - только частная IPv4-сеть не больше 1024 адресов; адрес с битами узла - его сеть.
 func TestParseNetwork(t *testing.T) {
 	for in, want := range map[string]string{"192.168.1.0/24": "192.168.1.0/24", "10.20.30.7/22": "10.20.28.0/22",
@@ -486,5 +525,45 @@ func TestLoadTVApps(t *testing.T) {
 				t.Fatal("ожидалась ошибка")
 			}
 		})
+	}
+}
+
+// TestSaveBackupsRotate проверяет ротацию копий: .bak - прежняя версия,
+// .bak.1 .. .bak.4 - до четырёх более старых, дальше копии удаляются.
+func TestSaveBackupsRotate(t *testing.T) {
+	path := writeConfig(t, serveConfig)
+	f, err := OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Семь сохранений с разными именами: в копиях остаются пять последних прежних версий.
+	for i := 1; i <= 7; i++ {
+		cur, version := f.Current()
+		next := cur.Clone()
+		d := next.Devices["demo-oven"]
+		d.Name = fmt.Sprintf("Духовка %d", i)
+		next.Devices["demo-oven"] = d
+		if _, _, err := f.Save(next, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]string{
+		".bak":   "Духовка 6",
+		".bak.1": "Духовка 5",
+		".bak.2": "Духовка 4",
+		".bak.3": "Духовка 3",
+		".bak.4": "Духовка 2",
+	}
+	for suffix, name := range want {
+		data, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatalf("%s: %v", suffix, err)
+		}
+		if !strings.Contains(string(data), "name: "+name) {
+			t.Fatalf("%s: нет «%s»:\n%s", suffix, name, data)
+		}
+	}
+	if _, err := os.Stat(path + ".bak.5"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".bak.5: %v", err)
 	}
 }

@@ -9,7 +9,7 @@
 <nav class="tabs" data-tabs{{with .Tab}} data-active="{{.}}"{{end}}{{with .Focus}} data-focus="{{.}}"{{end}}>
 <a href="#tab-device">Прибор</a>
 {{if .State}}<a href="#tab-state">Состояние и команды</a>{{end}}
-{{if or .Editor .Strip}}<a href="#tab-map">Сопоставления</a>{{end}}
+{{if or .Editor .Strip .Garland}}<a href="#tab-map">Сопоставления</a>{{end}}
 {{if .State}}<a href="/devices/{{.ID}}/info">Всё о приборе</a>{{end}}
 <a href="/actions?device={{.ID}}">Действия прибора</a>
 </nav>
@@ -22,12 +22,14 @@
 <label>Имя <input name="name" value="{{.Conf.Name}}" required maxlength="64"><span class="hint" data-voice>{{.Voice}}</span><span class="fit" data-dupe{{if not .Dupe}} hidden{{end}}>{{.Dupe}}</span></label>
 <label>Комната <input name="room" value="{{.Conf.Room}}" maxlength="64" list="dl-rooms" placeholder="без комнаты"></label>
 <label>Значок <select name="icon">{{template "opts" .Icons}}</select></label>
+<label><input type="checkbox" name="confirm_power" value="true"{{if .Conf.ConfirmPower}} checked{{end}}> Спрашивать подтверждение перед включением или выключением в вебе</label>
 <p>Источник: {{source .Source}}{{with .Conf.HaID}}<span>, haId {{.}}</span>{{end}}{{with .Conf.DeviceID}}<span>, deviceId {{.}}</span>{{end}}{{with .Conf.Location}}, <span>{{if eq $p.Data.Source "smartthings"}}компонент{{else}}камера{{end}}</span> {{.}}{{end}}</p>
 {{if eq .Source "demo"}}<label>Тип демо-прибора <select name="demo">{{template "opts" .DemoKinds}}</select> <span class="muted">другой тип сбрасывает состояние прибора</span></label>{{end}}
 {{if eq .Source "polaris"}}<label>Прибор Polaris <input name="device_id" value="{{.Conf.DeviceID}}" maxlength="129"></label>{{end}}
 {{if eq .Source "thinq"}}<label>Прибор аккаунта LG {{if .ThinQIDs}}<select name="device_id">{{template "opts" .ThinQIDs}}</select>{{else}}<input name="device_id" value="{{.Conf.DeviceID}}" maxlength="128">{{end}}</label>
 <label>Камера <input name="location" value="{{.Conf.Location}}" maxlength="32"> <span class="muted">пусто - прибор целиком</span></label>{{end}}
 {{if eq .Source "wled"}}<label>Адрес ленты в домашней сети <input name="host" value="{{.Conf.Host}}" maxlength="261" required></label>{{end}}
+{{if eq .Source "twinkly"}}<label>IP гирлянды в домашней сети <input name="host" value="{{.Conf.Host}}" maxlength="261" required></label>{{end}}
 {{if eq .Source "smartthings"}}<label>Устройство аккаунта SmartThings {{if .STIDs}}<select name="device_id">{{template "opts" .STIDs}}</select>{{else}}<input name="device_id" value="{{.Conf.DeviceID}}" maxlength="64">{{end}}</label>
 <label>Компонент <input name="location" value="{{.Conf.Location}}" maxlength="64" placeholder="main"> <span class="muted">пусто - main</span></label>{{end}}
 {{if or (eq .Source "webos") (eq .Source "samsung-tv")}}<label>IP телевизора в домашней сети <input name="host" value="{{.Conf.Host}}" maxlength="261" required></label>
@@ -84,7 +86,7 @@
 </div>
 
 {{with .State}}<div class="tab" id="tab-state">
-<section class="field" id="state" data-stream="/devices/{{$p.Data.ID}}/stream"><h2>Состояние</h2>
+<section class="field" id="state" data-stream="/devices/{{$p.Data.ID}}/stream?v={{$p.Version}}"><h2>Состояние</h2>
 <p class="muted" data-offline{{if .Online}} hidden{{end}}>Состояние появится, когда прибор будет на связи.</p>
 <div class="wrap"{{if not .Online}} hidden{{end}}><table><thead><tr><th>Устройство Алисы</th><th>Умения и свойства</th></tr></thead><tbody id="alice" data-compact>
 {{range .Alice}}{{if or .Items (and .Error (ne .Code "DEVICE_UNREACHABLE"))}}<tr><td title="{{.ID}}">{{.Name}}</td><td>{{if and .Error (ne .Code "DEVICE_UNREACHABLE")}}<span class="err" title="{{.Code}}">{{.Error}}</span><br>{{end}}{{range .Items}}<span title="{{.Tech}}">{{.Label}}: <b>{{.Value}}</b></span><br>{{end}}</td></tr>{{end}}{{end}}
@@ -92,7 +94,7 @@
 </section>
 {{if $p.Data.Commands}}<section class="field" id="commands"><h2>Команды</h2>
 <p class="muted">Те же команды, что отправляет Алиса.</p>
-{{range $p.Data.Commands}}<form method="post" action="/devices/{{$p.Data.ID}}/command" class="cmd"><input type="hidden" name="csrf" value="{{$p.CSRF}}">
+{{range $p.Data.Commands}}<form method="post" action="/devices/{{$p.Data.ID}}/command" class="cmd"{{if and .OnOff $p.Data.Conf.ConfirmPower}} data-confirm-power="{{$p.Data.Conf.Name}}"{{end}}><input type="hidden" name="csrf" value="{{$p.CSRF}}">
 <input type="hidden" name="type" value="{{.Type}}"><input type="hidden" name="instance" value="{{.Instance}}">
 <b>{{.Title}}</b>
 {{if .OnOff}}<button name="value" value="true">Включить</button> <button name="value" value="false">Выключить</button>{{end}}
@@ -104,7 +106,20 @@
 </section>{{end}}
 </div>{{end}}
 
-{{if or .Editor .Strip}}<div class="tab" id="tab-map">
+{{if or .Editor .Strip .Garland}}<div class="tab" id="tab-map">
+{{with .Garland}}<section class="field" id="movies"><h2>Гирлянда Twinkly</h2>
+{{if .Online}}<p>На связи{{with .Name}}<span>: {{.}}</span>{{end}}{{with .Model}}<span>, {{.}}</span>{{end}}.</p>{{else}}<p class="notice">Гирлянда недоступна: видны только фильмы из настроек.</p>{{end}}
+<h3>Фильмы и сцены Алисы</h3>
+<p class="muted">Сцена Алисы включает сопоставленный фильм гирлянды. Одной сцене - один фильм. Список фильмов шлюз читает с гирлянды раз в минуту.</p>
+{{with .Error}}<p class="err">{{.}}</p>{{end}}
+<form method="post" action="/devices/{{$p.Data.ID}}/movies">{{template "keys" $p}}
+<div class="wrap"><table><tr><th>Фильм</th><th>Сцена Алисы</th></tr>
+{{range .Movies}}<tr><td>{{.Name}} <span class="tech" translate="no">{{.UID}}</span>{{if .Missing}} <span class="muted">нет на гирлянде</span>{{end}}
+<input type="hidden" name="m.{{.Index}}.id" value="{{.UID}}"></td>
+<td><select name="m.{{.Index}}.scene">{{template "opts" .Scenes}}</select></td></tr>{{end}}
+</table></div>
+<p><button class="primary">Сохранить</button></p>
+</form></section>{{end}}
 {{with .Strip}}<section class="field" id="presets"><h2>Лента WLED</h2>
 {{if .Online}}<p>На связи{{with .Name}}<span>: {{.}}</span>{{end}}{{with .Arch}}<span>, {{.}}</span>{{end}}.</p>{{end}}
 <h3>Пресеты и сцены Алисы</h3>

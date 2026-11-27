@@ -1,8 +1,15 @@
 {{define "content"}}{{with .Data}}
 <h1>{{if .Name}}Действия: {{.Name}}{{else}}Действия{{end}}</h1>
 <p class="muted">До 50 последних команд на прибор: от Алисы и от кнопок шлюза. Команды Алисы из голоса, приложения и сценариев шлюз не различает. Действия на самом приборе и в приложении производителя шлюз сюда не пишет: их видно как изменения на странице «Всё о приборе».</p>
-{{if .Name}}<p><a href="/actions">Все приборы</a></p>{{end}}
+<form method="get" action="/actions" class="field">
+{{if .ID}}<input type="hidden" name="device" value="{{.ID}}">{{end}}
+<label>Инициатор <select name="initiator"><option value="">Все инициаторы</option><option value="alice"{{if eq .Initiator "alice"}} selected{{end}}>Алиса</option><option value="gateway"{{if eq .Initiator "gateway"}} selected{{end}}>Шлюз</option></select></label>
+<label>Итог <select name="outcome"><option value="">Все итоги</option><option value="ok"{{if eq .Outcome "ok"}} selected{{end}}>Выполнены</option><option value="failed"{{if eq .Outcome "failed"}} selected{{end}}>Отказы</option></select></label>
+<button>Показать</button>
+{{if or .ID .Initiator .Outcome}}<a href="/actions">Сбросить фильтры</a>{{end}}
+</form>
 {{if .Rows}}<div class="wrap"><table><tr><th>Дата и время</th><th>Прибор</th><th>Действие</th><th>Инициатор</th></tr>
 {{range .Rows}}<tr><td>{{.Time}}</td><td><a href="/actions?device={{.ID}}">{{.Device}}</a></td><td>{{.Label}}: {{.Value}}{{with .Failure}}<br><span class="err">{{.}}</span>{{end}}</td><td>{{.Initiator}}</td></tr>{{end}}
-</table></div>{{else}}<p>Действий пока не было.</p>{{end}}
+</table></div>{{else if or .ID .Initiator .Outcome}}<p>Под выбранные условия действий нет. <a href="/actions">Сбросить фильтры</a></p>
+{{else}}<p>Действий пока не было.</p><p><a href="/">Перейдите к приборам</a> и выполните команду: она появится здесь.</p>{{end}}
 {{end}}{{end}}

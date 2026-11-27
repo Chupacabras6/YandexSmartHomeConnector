@@ -356,8 +356,33 @@ func TestActionsPage(t *testing.T) {
 		t.Fatal("новые строки должны идти первыми")
 	}
 	_, one := f.get("/actions?device=strip")
-	if !strings.Contains(one, "Действия: Лента") || strings.Contains(one, "Духовка</a>") || !strings.Contains(one, `<a href="/actions">Все приборы</a>`) {
+	if !strings.Contains(one, "Действия: Лента") || strings.Contains(one, "Духовка</a>") ||
+		!strings.Contains(one, `<input type="hidden" name="device" value="strip">`) {
 		t.Fatalf("журнал прибора:\n%s", one)
+	}
+	for _, tc := range []struct {
+		name, query string
+		want, not   []string
+	}{
+		{name: "Алиса", query: "initiator=alice", want: []string{"<td>Алиса</td>", `value="alice" selected`}, not: []string{"<td>Шлюз</td>"}},
+		{name: "шлюз", query: "initiator=gateway", want: []string{"<td>Шлюз</td>", `value="gateway" selected`}, not: []string{"<td>Алиса</td>", "Лента</a>"}},
+		{name: "отказы", query: "outcome=failed", want: []string{"дверца открыта", `value="failed" selected`}, not: []string{"<td>Шлюз</td>", "Яркость:"}},
+		{name: "выполненные", query: "outcome=ok", want: []string{"Питание: включено", "Яркость:", `value="ok" selected`}, not: []string{"дверца открыта"}},
+		{name: "все фильтры", query: "device=oven&initiator=alice&outcome=failed", want: []string{"дверца открыта", `name="device" value="oven"`, `value="alice" selected`, `value="failed" selected`}, not: []string{"<td>Шлюз</td>", "Лента</a>"}},
+		{name: "пустой результат", query: "device=oven&initiator=gateway&outcome=failed", want: []string{"Под выбранные условия действий нет.", "Сбросить фильтры"}, not: []string{"<th>Дата и время</th>"}},
+		{name: "неизвестные фильтры", query: "initiator=ghost&outcome=ghost", want: []string{"<td>Алиса</td>", "<td>Шлюз</td>"}},
+	} {
+		_, page := f.get("/actions?" + tc.query)
+		for _, want := range tc.want {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s: нет %q", tc.name, want)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(page, not) {
+				t.Errorf("%s: есть лишнее %q", tc.name, not)
+			}
+		}
 	}
 	if status, _ := f.get("/actions?device=ghost"); status != http.StatusNotFound {
 		t.Fatalf("неверный прибор: %d", status)

@@ -75,7 +75,7 @@ func luminance(hex string) float64 {
 
 // Контраст текста и фона обеих тем - не ниже 4,5:1 (WCAG AA).
 func TestContrast(t *testing.T) {
-	data, err := os.ReadFile("templates/layout.html")
+	data, err := os.ReadFile("static/app.css")
 	if err != nil {
 		t.Fatal(err)
 	}

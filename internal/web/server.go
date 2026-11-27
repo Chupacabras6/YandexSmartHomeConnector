@@ -5,8 +5,10 @@ package web
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,9 +44,20 @@ var templateFiles embed.FS
 //go:embed static
 var staticFiles embed.FS
 
+// staticVersion - отпечаток скрипта и стилей: адрес с ним меняется, когда меняется файл.
+var staticVersion = func() string {
+	h := sha256.New()
+	for _, name := range []string{"app.js", "app.css"} {
+		data, _ := staticFiles.ReadFile("static/" + name)
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}()
+
 // staticTypes - файлы из static, которые шлюз отдаёт, и их типы.
 var staticTypes = map[string]string{
 	"app.js":               "text/javascript; charset=utf-8",
+	"app.css":              "text/css; charset=utf-8",
 	"manifest.webmanifest": "application/manifest+json",
 	"icon.svg":             "image/svg+xml",
 	"icon-192.png":         "image/png",
@@ -93,6 +106,8 @@ func New(a *auth.Auth, gw *gateway.Gateway, file *config.File, start *config.Con
 	mux.HandleFunc("POST /reload", s.authed(s.reload))
 	mux.HandleFunc("GET /{$}", s.authed(s.devicesPage))
 	mux.HandleFunc("POST /devices", s.authed(s.addDevice))
+	mux.HandleFunc("POST /rooms/off", s.authed(s.turnOffRoom))
+	mux.HandleFunc("POST /rooms/rename", s.authed(s.renameRoom))
 	mux.HandleFunc("GET /devices/{id}", s.authed(s.devicePage))
 	mux.HandleFunc("POST /devices/{id}", s.authed(s.saveDevice))
 	mux.HandleFunc("GET /devices/{id}/delete", s.authed(s.deletePage))
@@ -100,6 +115,7 @@ func New(a *auth.Auth, gw *gateway.Gateway, file *config.File, start *config.Con
 	mux.HandleFunc("POST /devices/{id}/command", s.authed(s.command))
 	mux.HandleFunc("POST /devices/{id}/profile/{field}", s.authed(s.saveDeviceProfile))
 	mux.HandleFunc("POST /devices/{id}/presets", s.authed(s.saveStripPresets))
+	mux.HandleFunc("POST /devices/{id}/movies", s.authed(s.saveGarlandMovies))
 	mux.HandleFunc("GET /devices/{id}/move", s.authed(s.movePage))
 	mux.HandleFunc("POST /devices/{id}/move", s.authed(s.moveDevice))
 	mux.HandleFunc("GET /profiles", s.authed(s.profilesPage))
@@ -107,6 +123,7 @@ func New(a *auth.Auth, gw *gateway.Gateway, file *config.File, start *config.Con
 	mux.HandleFunc("POST /profiles/{type}/{field}", s.authed(s.saveTypeProfile))
 	mux.HandleFunc("GET /stream", s.authed(s.listStream))
 	mux.HandleFunc("GET /connections", s.authed(s.connectionsPage))
+	mux.HandleFunc("GET /connections/backup", s.authed(s.backup))
 	mux.HandleFunc("GET /static/{name}", serveStatic)
 	mux.HandleFunc("POST /connections/yandex", s.authed(s.saveYandex))
 	mux.HandleFunc("GET /connections/yandex/unlink", s.authed(s.confirmPage("yandex/unlink")))
@@ -204,7 +221,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	// Скрипты - только свой файл /static/app.js, без встроенных; соединения, картинки и
 	// описание приложения - только с шлюза.
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; "+
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; "+
 		"img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Frame-Options", "DENY")
@@ -363,7 +380,11 @@ type page struct {
 	User                string
 	CSRF                string
 	Version             string
-	Flash               *flash
+	// Static - отпечаток файлов статики: адрес скрипта и стилей с ним браузер кэширует надолго.
+	Static string
+	Flash  *flash
+	// ReloadFile - файл на диске отличается от загруженного: нужна кнопка его перечитывания.
+	ReloadFile bool
 	// Theme - тема из cookie: light, dark или пусто - как в системе; Back - адрес страницы
 	// для формы темы.
 	Theme, Back string
@@ -382,7 +403,7 @@ type page struct {
 func (s *Server) newPage(sess *session, nav, title string, data any) *page {
 	cfg, version := s.file.Current()
 	return &page{Title: title, Nav: nav, User: sess.user, CSRF: sess.csrf, Version: version,
-		Flash: s.sessions.takeFlash(sess), Notices: s.notices(cfg), Data: data}
+		Static: staticVersion, Flash: s.sessions.takeFlash(sess), ReloadFile: s.file.Changed(), Notices: s.notices(cfg), Data: data}
 }
 
 // step - шаг настройки, который ещё не сделан, и страница, где его сделать.
@@ -649,8 +670,9 @@ func parsePages() map[string]*template.Template {
 	return pages
 }
 
-// serveStatic отдаёт скрипт, значки и описание приложения без входа: в них нет данных.
-// Браузер запрашивает описание приложения и значки без cookie.
+// serveStatic отдаёт скрипт, стили, значки и описание приложения без входа: в них нет данных.
+// Браузер запрашивает описание приложения и значки без cookie. Файл с ?v= в адресе - это
+// отпечаток его содержимого: он не меняется, и браузер кэширует его надолго.
 func serveStatic(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	typ, ok := staticTypes[name]
@@ -660,6 +682,9 @@ func serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", typ)
+	if r.URL.Query().Get("v") != "" {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
 	if name == "manifest.webmanifest" {
 		lang := langOf(w)
 		data = bytes.Replace(i18n.JSON(lang, data), []byte(`"lang":"ru"`), []byte(`"lang":"`+string(lang)+`"`), 1)

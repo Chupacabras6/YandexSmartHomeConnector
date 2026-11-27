@@ -23,6 +23,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"hcgateway/internal/alice"
 	"hcgateway/internal/auth"
 	"hcgateway/internal/config"
 	"hcgateway/internal/delonghi/dlfake"
@@ -32,6 +33,7 @@ import (
 	"hcgateway/internal/linking"
 	"hcgateway/internal/metrics"
 	"hcgateway/internal/statedb"
+	"hcgateway/internal/twinkly/twfake"
 )
 
 const (
@@ -309,13 +311,19 @@ func TestDevicesEdit(t *testing.T) {
 		t.Fatal("сохранения настроек не посчитаны")
 	}
 
-	// Имя и комната.
+	// Имя, комната и подтверждение питания в вебе.
 	f.get("/devices/oven")
-	if status, _, _ := f.post("/devices/oven", url.Values{"name": {"Духовка на кухне"}, "room": {""}, "demo": {"Oven"}}); status != http.StatusSeeOther {
+	if status, _, _ := f.post("/devices/oven", url.Values{"name": {"Духовка на кухне"}, "room": {""},
+		"demo": {"Oven"}, "confirm_power": {"true"}}); status != http.StatusSeeOther {
 		t.Fatalf("имя: %d", status)
 	}
-	if d := f.config().Devices["oven"]; d.Name != "Духовка на кухне" || d.Room != "" {
+	if d := f.config().Devices["oven"]; d.Name != "Духовка на кухне" || d.Room != "" || !d.ConfirmPower {
 		t.Fatalf("имя в файле: %+v", d)
+	}
+	for _, path := range []string{"/", "/devices/oven"} {
+		if _, body = f.get(path); !strings.Contains(body, `data-confirm-power="Духовка на кухне"`) {
+			t.Fatalf("%s: нет подтверждения питания", path)
+		}
 	}
 
 	// Команда идёт тем же путём, что у Алисы.
@@ -479,12 +487,18 @@ func TestReload(t *testing.T) {
 	f := newFixture(t, demoConfig)
 	f.writeUser(testPassword)
 	f.login()
-	f.get("/")
+	_, body := f.get("/")
+	if strings.Contains(body, `action="/reload"`) {
+		t.Fatal("кнопка перечитывания видна без ручной правки")
+	}
 	// Ручная правка: сохранение из интерфейса её не затирает, а «Перечитать файл» загружает.
 	data, _ := os.ReadFile(f.cfgPath)
 	edited := strings.Replace(string(data), "name: Духовка", "name: Духовка из файла", 1)
 	if err := os.WriteFile(f.cfgPath, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if _, body = f.get("/"); !strings.Contains(body, `action="/reload"`) {
+		t.Fatal("после ручной правки нет кнопки перечитывания")
 	}
 	status, body, _ := f.post("/devices", url.Values{"id": {"dish"}, "name": {"Посудомойка"}, "source": {"demo"}, "demo": {"Dishwasher"}})
 	if status != http.StatusBadRequest || !strings.Contains(body, "Перечитать файл") {
@@ -499,6 +513,9 @@ func TestReload(t *testing.T) {
 	_, body = f.get("/")
 	if !strings.Contains(body, "Файл настроек перечитан") {
 		t.Fatal("нет сообщения")
+	}
+	if strings.Contains(body, `action="/reload"`) {
+		t.Fatal("после перечитывания кнопка не скрылась")
 	}
 	// Ошибка в файле: шлюз остаётся с прежними настройками.
 	if err := os.WriteFile(f.cfgPath, []byte(edited+"unknown: 1\n"), 0o600); err != nil {
@@ -910,6 +927,107 @@ func TestStrip(t *testing.T) {
 	}
 }
 
+// TestGarland - гирлянда Twinkly: страница прибора с фильмами, сохранение
+// сцен и команда сцены гирлянде.
+func TestGarland(t *testing.T) {
+	g := twfake.New()
+	defer g.Close()
+	f := newFixture(t, "devices:\n  elka:\n    name: Ёлка\n    source: twinkly\n    host: \""+g.Host()+"\"\n")
+	f.writeUser(testPassword)
+	f.login()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	go func() {
+		defer close(done)
+		f.gw.Run(ctx)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if d, ok := f.gw.Garland("elka"); ok && d.Garland() && len(d.MoviesList()) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("гирлянда не на связи")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, body := f.get("/devices/elka")
+	if !strings.Contains(body, "Molten Rainbow") || !strings.Contains(body, "Змейка") || !strings.Contains(body, `name="host"`) {
+		t.Fatal("нет фильмов гирлянды или адреса")
+	}
+	moved := twfake.New()
+	defer moved.Close()
+	if status, _, _ := f.post("/devices/elka", url.Values{
+		"name": {"Ёлка"}, "room": {"Гостиная"}, "icon": {"light"},
+		"host": {moved.Host()}}); status != http.StatusSeeOther {
+		t.Fatalf("сохранение адреса: %d", status)
+	}
+	if host := f.config().Devices["elka"].Host; host != moved.Host() {
+		t.Fatalf("адрес гирлянды: %q", host)
+	}
+	f.get("/devices/elka")
+	// Одной сцене - один фильм: ошибка у формы, введённое не теряется.
+	status, body, _ := f.post("/devices/elka/movies", url.Values{
+		"m.0.id": {"ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9"}, "m.0.scene": {"party"},
+		"m.1.id": {"6993DA61-0BC8-431E-A366-936FFEA4095A"}, "m.1.scene": {"party"}})
+	if status != http.StatusBadRequest || !strings.Contains(body, "сцена party у двух фильмов") {
+		t.Fatalf("сцена дважды: %d", status)
+	}
+	f.get("/devices/elka")
+	if status, _, _ := f.post("/devices/elka/movies", url.Values{
+		"m.0.id": {"ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9"}, "m.0.scene": {"party"},
+		"m.1.id": {"6993DA61-0BC8-431E-A366-936FFEA4095A"}, "m.1.scene": {""}}); status != http.StatusSeeOther {
+		t.Fatalf("фильмы: %d", status)
+	}
+	if m := f.config().Devices["elka"].Movies; m["ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9"] != "party" || len(m) != 1 {
+		t.Fatalf("фильмы в файле: %v", m)
+	}
+	// После сохранения у Алисы появляется сцена, а команда сцены уходит гирлянде.
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		if d, ok := f.gw.Garland("elka"); ok {
+			info := d.Info()[0]
+			for _, c := range info.Capabilities {
+				if p, ok := c.Parameters.(alice.ColorParams); ok && p.ColorScene != nil {
+					goto sceneReady
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("сцена не появилась")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+sceneReady:
+	if status, _, _ := f.post("/devices/elka/command", url.Values{"type": {"devices.capabilities.color_setting"},
+		"instance": {"scene"}, "value": {"party"}}); status != http.StatusSeeOther {
+		t.Fatalf("сцена: %d", status)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		found := false
+		for _, cmd := range moved.Commands() {
+			if strings.Contains(cmd, "led/mode") && strings.Contains(cmd, `"movie"`) {
+				found = true
+			}
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("команда сцены не дошла по новому адресу: %v", moved.Commands())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if moved.Mode() != "movie" {
+		t.Fatalf("режим гирлянды: %s", moved.Mode())
+	}
+}
+
 func TestHandler(t *testing.T) {
 	f := newFixture(t, "")
 	yandex := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1037,14 +1155,25 @@ func TestScript(t *testing.T) {
 	f.writeUser(testPassword)
 	f.login()
 	_, body = f.get("/")
-	for _, want := range []string{`<script src="/static/app.js" defer></script>`, `data-sources="demo"`, `data-sources="delonghi"`,
+	for _, want := range []string{`<script src="/static/app.js?v=`, `<link rel="stylesheet" href="/static/app.css?v=`,
+		`data-sources="demo"`, `data-sources="delonghi"`,
 		`data-sources="homeconnect-cloud homeconnect-local"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("на странице нет %s", want)
 		}
 	}
-	if strings.Contains(body, "<script>") {
-		t.Fatal("на странице встроенный скрипт: CSP его не пропустит")
+	if strings.Contains(body, "<script>") || strings.Contains(body, "<style>") {
+		t.Fatal("на странице встроенный скрипт или стили: CSP их не пропустит")
+	}
+	// Статика с отпечатком содержимого кэшируется надолго; без него - нет.
+	status, body, resp = f.do(http.MethodGet, "/static/app.css?v="+staticVersion, nil)
+	if status != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/css") ||
+		!strings.Contains(resp.Header.Get("Cache-Control"), "immutable") || !strings.Contains(body, ":root{") {
+		t.Fatalf("стили: %d %s %s", status, resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"))
+	}
+	_, _, resp = f.do(http.MethodGet, "/static/app.css", nil)
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("стили без версии: %s", resp.Header.Get("Cache-Control"))
 	}
 }
 
@@ -1053,7 +1182,7 @@ func TestInfo(t *testing.T) {
 	f.writeUser(testPassword)
 	f.login()
 	status, body := f.get("/devices/oven/info")
-	for _, want := range []string{`data-stream="/devices/oven/stream"`, "Устройства Алисы", "Значения прибора",
+	for _, want := range []string{`data-stream="/devices/oven/stream?v=`, "Устройства Алисы", "Значения прибора",
 		"<code>Oven</code>", "Действующий профиль", "встроенный"} {
 		if status != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("%d, на странице нет %s", status, want)
@@ -1085,6 +1214,28 @@ func TestInfo(t *testing.T) {
 	f.cookie = ""
 	if status, _, _ := f.do(http.MethodGet, "/devices/oven/stream", nil); status != http.StatusSeeOther {
 		t.Fatalf("поток без входа: %d", status)
+	}
+}
+
+// TestStreamReload проверяет, что поток с чужой версией настроек сразу присылает reload:
+// страница, открытая по старой версии, перезагружается сама.
+func TestStreamReload(t *testing.T) {
+	f := newFixture(t, demoConfig)
+	f.writeUser(testPassword)
+	f.login()
+	req, _ := http.NewRequest(http.MethodGet, f.hs.URL+"/stream?v=oldversion", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := f.client.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	r := bufio.NewReader(resp.Body)
+	line1, _ := r.ReadString('\n')
+	if line1 != "event: reload\n" {
+		t.Fatalf("поток: %q", line1)
 	}
 }
 

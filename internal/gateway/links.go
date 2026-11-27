@@ -9,6 +9,7 @@ import (
 	"hcgateway/internal/hcdevice"
 	"hcgateway/internal/metrics"
 	"hcgateway/internal/statedb"
+	"hcgateway/internal/twinkly"
 	"hcgateway/internal/wled"
 )
 
@@ -201,6 +202,8 @@ func liveValues(b *built) (map[string]any, bool) {
 		}
 		return values, true
 	case *wled.Device:
+		return dev.Values()
+	case *twinkly.Device:
 		return dev.Values()
 	}
 	return nil, false

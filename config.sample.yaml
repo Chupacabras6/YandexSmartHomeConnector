@@ -80,7 +80,7 @@ devices:
     # Источник: demo - демо-прибор в памяти шлюза, homeconnect-cloud - прибор из облака Home Connect,
     # homeconnect-local - прибор Home Connect в домашней сети, wled - лента WLED, thinq - прибор LG,
     # delonghi - кофемашина De'Longhi в домашней сети, webos и samsung-tv - телевизоры LG и Samsung
-    # в домашней сети, smartthings - устройство из облака SmartThings.
+    # в домашней сети, smartthings - устройство из облака SmartThings, twinkly - гирлянда Twinkly.
     source: demo
     # Тип демо-прибора: Oven, Dishwasher или AllInOne - все свойства и кнопка в одном устройстве для
     # проверки у Яндекса. Программа идёт 2 минуты.
@@ -92,6 +92,16 @@ devices:
   #   source: wled
   #   host: 192.168.1.50
   #   presets: {3: candle, 5: party}
+  # Гирлянда Twinkly: только частный IP, порт по желанию. В movies - unique_id фильма из вкладки
+  # «Сопоставления», не числовой ID, и сцена Алисы. Одной сцене - один фильм.
+  # garland:
+  #   name: Гирлянда
+  #   room: Гостиная
+  #   source: twinkly
+  #   host: 192.168.1.90
+  #   movies:
+  #     ABB1CCE1-B29B-4EE9-AFDD-4452EC46CDE9: candle
+  #     6993DA61-0BC8-431E-A366-936FFEA4095A: party
   # Прибор из облака Home Connect: haId - из списка приборов аккаунта на странице «Подключения».
   # oven:
   #   name: Духовка

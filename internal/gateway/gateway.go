@@ -35,6 +35,7 @@ import (
 	"hcgateway/internal/smartthings"
 	"hcgateway/internal/statedb"
 	"hcgateway/internal/thinq"
+	"hcgateway/internal/twinkly"
 	"hcgateway/internal/webos"
 	"hcgateway/internal/wled"
 	"hcgateway/internal/yandex"
@@ -414,6 +415,13 @@ func (g *Gateway) build(cfg *config.Config, id string, dc config.Device, prev *b
 		}
 		return &built{conf: dc, dev: &wled.Device{ID: id, Name: dc.Name, Room: dc.Room, Host: dc.Host,
 			Presets: maps.Clone(dc.Presets), Dir: filepath.Join(g.dataDir, "wled"), ListChanged: g.tvChanged, Log: g.log}}, nil
+	case config.SourceTwinkly:
+		// Гирлянду тоже дёшево пересоздать.
+		if prev != nil && sameDevice(prev.conf, dc) {
+			return prev, nil
+		}
+		return &built{conf: dc, dev: &twinkly.Device{ID: id, Name: dc.Name, Room: dc.Room, Host: dc.Host,
+			Movies: maps.Clone(dc.Movies), ListChanged: g.tvChanged, Log: g.log}}, nil
 	}
 	var a appliance.Appliance
 	if prev != nil && sameSource(prev.conf, dc) {
@@ -617,6 +625,16 @@ func (g *Gateway) Strip(id string) (*wled.Device, bool) {
 	}
 	s, ok := d.(*wled.Device)
 	return s, ok
+}
+
+// Garland - гирлянда Twinkly с идентификатором id, если прибор - гирлянда.
+func (g *Gateway) Garland(id string) (*twinkly.Device, bool) {
+	d, ok := g.Device(id)
+	if !ok {
+		return nil, false
+	}
+	t, ok := d.(*twinkly.Device)
+	return t, ok
 }
 
 // LocalAppliances - приборы, чьи ключи для домашней сети загружены на странице «Подключения» или

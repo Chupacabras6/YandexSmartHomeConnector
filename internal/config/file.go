@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sync"
 
 	"hcgateway/internal/atomicfile"
@@ -50,6 +52,14 @@ func (f *File) Current() (*Config, string) {
 	return f.cfg, f.version
 }
 
+// Changed сообщает, что файл на диске отличается от загруженного или не читается.
+func (f *File) Changed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	data, err := readFile(f.path)
+	return err != nil || sum(data) != f.version
+}
+
 // Read читает и проверяет файл, но не делает его текущей версией: сначала его проверяет шлюз.
 func (f *File) Read() (*Config, string, error) {
 	data, err := readFile(f.path)
@@ -70,8 +80,13 @@ func (f *File) Use(cfg *Config, version string) {
 	f.cfg, f.version = cfg, version
 }
 
+// maxBackups - сколько прежних версий настроек остаётся рядом с файлом:
+// config.yaml.bak и config.yaml.bak.1 .. bak.4, всего пять.
+const maxBackups = 5
+
 // Save пишет настройки в файл и возвращает их в том виде, в каком их прочитает следующий запуск.
-// version - версия, по которой сделана правка. Прежнее содержимое файла остаётся в .bak.
+// version - версия, по которой сделана правка. Прежнее содержимое файла остаётся в .bak,
+// а до четырёх более старых версий - в .bak.1 .. .bak.4.
 func (f *File) Save(next *Config, version string) (*Config, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -94,6 +109,7 @@ func (f *File) Save(next *Config, version string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("проверка сохраняемых настроек: %w", err)
 	}
+	rotateBackups(f.path)
 	if err := atomicfile.Write(f.path+".bak", old); err != nil {
 		return nil, "", err
 	}
@@ -102,6 +118,21 @@ func (f *File) Save(next *Config, version string) (*Config, string, error) {
 	}
 	f.cfg, f.version = cfg, sum(data)
 	return cfg, f.version, nil
+}
+
+// rotateBackups сдвигает копии: .bak.3 -> .bak.4, ..., .bak -> .bak.1. Отсутствующие
+// копии пропускаются. Ошибка сдвига не отменяет сохранение: свежая копия .bak всё равно пишется.
+func rotateBackups(path string) {
+	for i := maxBackups - 2; i >= 1; i-- {
+		from := fmt.Sprintf("%s.bak.%d", path, i)
+		to := fmt.Sprintf("%s.bak.%d", path, i+1)
+		if err := os.Rename(from, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+	}
+	if err := os.Rename(path+".bak", path+".bak.1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 }
 
 func sum(data []byte) string {

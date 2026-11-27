@@ -391,7 +391,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, _ *session) {
 }
 
 // sse - поток SSE: раз в секунду снимок snap сравнивается с отправленным, новый уходит
-// событием event с JSON.
+// событием event с JSON. Параметр адреса v - версия настроек, с которой открыта страница:
+// при её смене уходит событие reload, и страница перезагружается сама.
 func (s *Server) sse(w http.ResponseWriter, r *http.Request, event string, snap func() any) {
 	if streams.Add(1) > maxStreams {
 		streams.Add(-1)
@@ -407,12 +408,22 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request, event string, snap 
 	tick := time.NewTicker(streamTick)
 	defer tick.Stop()
 	end := time.Now().Add(streamMax)
+	version := r.URL.Query().Get("v")
 	var last []byte
 	quiet := time.Now()
 	for {
 		now := time.Now()
 		// Сервер ограничивает ответ 30 с: поток продлевает срок перед каждой записью.
 		_ = rc.SetWriteDeadline(now.Add(10 * time.Second))
+		if version != "" {
+			if _, cur := s.file.Current(); cur != version {
+				_, err := fmt.Fprint(w, "event: reload\ndata: {}\n\n")
+				if err == nil {
+					_ = rc.Flush()
+				}
+				return
+			}
+		}
 		data, _ := json.Marshal(snap())
 		data = i18n.JSON(langOf(w), data)
 		var err error

@@ -82,15 +82,15 @@ func TestAttention(t *testing.T) {
 	f.login()
 	_, body := f.get("/")
 	for _, want := range []string{`<a href="/?problems=1">Требует внимания · <span data-counts>без связи: 1 · ждут разрешения телевизора: 1</span></a>`,
-		`<article class="tile off" id="d-strip">`, `<span class="chip off">нет связи с запуска шлюза</span>`,
-		`<span class="chip warn">ещё не разрешил подключение</span>`, `<article class="tile idle" id="d-oven">`} {
+		`<article class="tile off" id="d-strip"`, `<span class="chip off">нет связи с запуска шлюза</span>`,
+		`<span class="chip warn">ещё не разрешил подключение</span>`, `<article class="tile idle" id="d-oven"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("в списке нет %s", want)
 		}
 	}
 	_, body = f.get("/?problems=1")
-	for _, want := range []string{`data-filter`, `<a href="/">Показать все</a>`, `<article class="tile idle" id="d-oven" hidden>`,
-		`<article class="tile off" id="d-strip">`} {
+	for _, want := range []string{`data-filter`, `<a href="/">Показать все</a>`, `data-problem="0" hidden`,
+		`<article class="tile off" id="d-strip" data-problem="1">`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("в отфильтрованном списке нет %s", want)
 		}

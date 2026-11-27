@@ -69,10 +69,10 @@ func TestDevicesList(t *testing.T) {
 	f.writeUser(testPassword)
 	f.login()
 	_, body := f.get("/")
-	for _, want := range []string{"<h2>Кухня</h2>", "<h2>Без комнаты</h2>", `<article class="tile idle" id="d-oven">`,
-		`<span class="chip idle">готов</span>`, "демо-прибор", `<use href="#i-oven"/>`,
-		`<button class="switch" name="value" value="true" role="switch" aria-checked="false">`, `data-stream="/stream"`,
-		`<details class="field" id="add">`} {
+	for _, want := range []string{"<h2>Кухня</h2>", "<h2>Без комнаты</h2>", `<article class="tile idle" id="d-oven"`,
+		`<span class="chip idle">готов</span>`, "демо-прибор", `<use href="#i-oven"/>`, `data-device-filter`,
+		`class="tile-head tile-link"`, `data-room-off hidden`, `<button class="switch" name="value" value="true" role="switch" aria-checked="false">`,
+		`data-stream="/stream?v=`, `<details class="field" id="add">`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("в списке нет %s", want)
 		}
@@ -85,14 +85,78 @@ func TestDevicesList(t *testing.T) {
 		t.Fatalf("кнопка списка: переход %q", to)
 	}
 	if _, body = f.get("/"); !strings.Contains(body, `<span class="chip run">работает, Выпечка`) ||
-		!strings.Contains(body, `<button class="switch on" name="value" value="false" role="switch" aria-checked="true">`) {
-		t.Fatal("после включения нет состояния словами или кнопки «Выключить»")
+		!strings.Contains(body, `<button class="switch on" name="value" value="false" role="switch" aria-checked="true">`) ||
+		!strings.Contains(body, `data-room-off><`) {
+		t.Fatal("после включения нет состояния, кнопки питания или выключения комнаты")
 	}
 	// Пустой идентификатор - из имени, занятый - с номером.
 	for _, want := range []string{"kofemashina", "kofemashina-2"} {
 		f.get("/")
 		if _, _, to := f.post("/devices", url.Values{"name": {"Кофемашина"}, "source": {"demo"}, "demo": {"Oven"}}); to != "/devices/"+want {
 			t.Fatalf("добавление без идентификатора: переход %q", to)
+		}
+	}
+}
+
+// Без скрипта кнопка комнаты выключает только её включённые приборы и ничего не включает.
+func TestRoomOff(t *testing.T) {
+	cfg := strings.Replace(roomsConfig, "name: Посудомойка\n", "name: Посудомойка\n    room: Кухня\n", 1)
+	f := newFixture(t, cfg+`  tv:
+    name: Телевизор
+    room: Гостиная
+    source: demo
+    demo: Oven
+`)
+	f.writeUser(testPassword)
+	f.login()
+	f.get("/")
+	for _, id := range []string{"oven", "dish", "tv"} {
+		f.post("/devices/"+id+"/command", url.Values{"type": {"devices.capabilities.on_off"}, "instance": {"on"}, "value": {"true"}})
+		hc, _ := f.gw.HomeConnect(id)
+		if !hc.Appliance.State().Running() {
+			t.Fatalf("%s: не запущен перед проверкой", id)
+		}
+	}
+	status, _, to := f.post("/rooms/off", url.Values{"room": {"Кухня"}})
+	if status != http.StatusSeeOther || to != "/" {
+		t.Fatalf("выключение комнаты: %d %s", status, to)
+	}
+	for id, want := range map[string]bool{"oven": false, "dish": false, "tv": true} {
+		hc, _ := f.gw.HomeConnect(id)
+		if got := hc.Appliance.State().Running(); got != want {
+			t.Errorf("%s: работает = %v, нужно %v", id, got, want)
+		}
+	}
+	_, body := f.get("/")
+	if !strings.Contains(body, "Выключено приборов: 2.") {
+		t.Fatalf("нет итога группового выключения: %s", body)
+	}
+}
+
+// Переименование комнаты меняет все её приборы одним сохранением и умеет убирать комнату.
+func TestRoomRename(t *testing.T) {
+	cfg := strings.Replace(roomsConfig, "name: Посудомойка\n", "name: Посудомойка\n    room: Кухня\n", 1)
+	f := newFixture(t, cfg)
+	f.writeUser(testPassword)
+	f.login()
+	_, body := f.get("/")
+	if !strings.Contains(body, `action="/rooms/rename"`) || !strings.Contains(body, `name="old_room" value="Кухня"`) {
+		t.Fatal("на странице нет формы переименования комнаты")
+	}
+	status, _, _ := f.post("/rooms/rename", url.Values{"old_room": {"Кухня"}, "room": {"Столовая"}})
+	if status != http.StatusSeeOther {
+		t.Fatalf("переименование: %d", status)
+	}
+	for _, id := range []string{"oven", "dish"} {
+		if got := f.config().Devices[id].Room; got != "Столовая" {
+			t.Errorf("%s: комната %q", id, got)
+		}
+	}
+	f.get("/")
+	f.post("/rooms/rename", url.Values{"old_room": {"Столовая"}, "room": {""}})
+	for _, id := range []string{"oven", "dish"} {
+		if got := f.config().Devices[id].Room; got != "" {
+			t.Errorf("%s: комната не убрана: %q", id, got)
 		}
 	}
 }

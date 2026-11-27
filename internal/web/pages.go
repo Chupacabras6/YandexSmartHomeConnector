@@ -23,9 +23,11 @@ import (
 	"hcgateway/internal/hcdevice"
 	"hcgateway/internal/hclocal"
 	"hcgateway/internal/i18n"
+	"hcgateway/internal/metrics"
 	"hcgateway/internal/profile"
 	"hcgateway/internal/statedb"
 	"hcgateway/internal/thinq"
+	"hcgateway/internal/twinkly"
 	"hcgateway/internal/wled"
 )
 
@@ -127,6 +129,8 @@ type deviceRow struct {
 	Name   string `json:"-"`
 	Room   string `json:"-"`
 	Source string `json:"-"`
+	// ConfirmPower - веб спрашивает подтверждение перед командой питания.
+	ConfirmPower bool `json:"-"`
 	// Icon - значок прибора из набора интерфейса; Tone - вид метки состояния (stateTone).
 	Icon    string `json:"-"`
 	Tone    string `json:"tone"`
@@ -142,9 +146,13 @@ type deviceRow struct {
 }
 
 // roomGroup - приборы одной комнаты по имени. Room пусто - приборы без комнаты.
+// CanOff - есть включённый прибор с кнопкой питания; ConfirmOff - в комнате есть прибор,
+// для которого включено подтверждение команд питания.
 type roomGroup struct {
-	Room    string
-	Devices []deviceRow
+	Room       string
+	Devices    []deviceRow
+	CanOff     bool
+	ConfirmOff bool
 }
 
 type devicesView struct {
@@ -182,7 +190,8 @@ var sourceLabels = map[string]string{config.SourceDemo: "Демо-прибор �
 	config.SourceHomeConnectCloud: "Прибор из облака Home Connect", config.SourceHomeConnectLocal: "Прибор Home Connect в домашней сети",
 	config.SourceWLED: "Лента WLED в домашней сети", config.SourceThinQ: "Прибор LG из ThinQ",
 	config.SourceDeLonghi: "Кофемашина De'Longhi в домашней сети", config.SourceWebOS: "Телевизор LG webOS в домашней сети",
-	config.SourcePolaris: "Прибор Polaris на встроенном брокере MQTT", config.SourceSamsungTV: "Телевизор Samsung в домашней сети", config.SourceSmartThings: "Устройство из SmartThings"}
+	config.SourcePolaris: "Прибор Polaris на встроенном брокере MQTT", config.SourceSamsungTV: "Телевизор Samsung в домашней сети", config.SourceSmartThings: "Устройство из SmartThings",
+	config.SourceTwinkly: "Гирлянда Twinkly в домашней сети"}
 
 func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request, sess *session) {
 	// Ссылка «Добавить» со страницы «Подключения» передаёт haId прибора аккаунта.
@@ -236,7 +245,7 @@ func (s *Server) renderDevices(w http.ResponseWriter, sess *session, status int,
 		Taken:   strings.Join(slices.Sorted(maps.Keys(cfg.Devices)), " "), RoomNames: roomNames(cfg),
 		Sources: plain([]string{config.SourceDemo, config.SourceHomeConnectCloud, config.SourceHomeConnectLocal,
 			config.SourceWLED, config.SourceThinQ, config.SourceDeLonghi, config.SourceWebOS, config.SourceSamsungTV,
-			config.SourceSmartThings, config.SourcePolaris}, form.Source, "", sourceLabels),
+			config.SourceSmartThings, config.SourcePolaris, config.SourceTwinkly}, form.Source, "", sourceLabels),
 		DemoKinds: plain(appliance.DemoKinds, form.Demo, "", typeNames),
 		HaIDs:     s.haIDChoices(cfg, "", form.HaID),
 		ThinQIDs:  s.thinqChoices(cfg, "", form.DeviceID), CoffeeSerials: s.coffeeChoices(cfg, form.Serial),
@@ -280,6 +289,8 @@ func rooms(rows []deviceRow) []roomGroup {
 		}
 		g := &out[len(out)-1]
 		g.Devices = append(g.Devices, row)
+		g.CanOff = g.CanOff || row.Switch && row.On
+		g.ConfirmOff = g.ConfirmOff || row.ConfirmPower
 	}
 	return out
 }
@@ -290,9 +301,9 @@ func (s *Server) deviceRows(cfg *config.Config) []deviceRow {
 	for _, id := range slices.Sorted(maps.Keys(cfg.Devices)) {
 		d := cfg.Devices[id]
 		st := s.status(id, d)
-		out = append(out, deviceRow{ID: id, Name: d.Name, Room: d.Room, Source: d.Source, Icon: s.iconOf(id, d), Tone: st.Tone,
-			Online: st.Online, Waiting: st.Waiting, State: st.Text, Switch: st.Switch, On: st.On,
-			Problem: st.Problem, Notice: st.Notice, Values: s.tileValues(id, &st)})
+		out = append(out, deviceRow{ID: id, Name: d.Name, Room: d.Room, Source: d.Source, ConfirmPower: d.ConfirmPower,
+			Icon: s.iconOf(id, d), Tone: st.Tone, Online: st.Online, Waiting: st.Waiting, State: st.Text,
+			Switch: st.Switch, On: st.On, Problem: st.Problem, Notice: st.Notice, Values: s.tileValues(id, &st)})
 	}
 	return out
 }
@@ -694,6 +705,7 @@ type deviceView struct {
 	NoCapabilities bool
 	BasicError     string
 	Strip          *stripView
+	Garland        *garlandView
 	State          *stateView
 	// Unmapped - значения прибора, которые Алиса не видит; Mappings - сводка сопоставлений;
 	// Preview - устройство Алисы по профилю из формы, ещё не сохранённому.
@@ -726,6 +738,7 @@ type draft struct {
 	device  *config.Device
 	profile *profile.Profile
 	presets map[int]string
+	movies  map[string]string
 	// preview и previewInfo - устройство Алисы по профилю из формы: JSON и описание.
 	preview     string
 	previewInfo []alice.DeviceInfo
@@ -776,6 +789,9 @@ func (s *Server) renderDevice(w http.ResponseWriter, sess *session, status int, 
 	}
 	if strip, ok := s.gw.Strip(id); ok {
 		v.Strip = s.stripView(strip, dc, d)
+	}
+	if g, ok := s.gw.Garland(id); ok {
+		v.Garland = s.garlandView(g, dc, d)
 	}
 	if v.Conf.Source == config.SourceDeLonghi {
 		v.Coffee = s.coffeeView(id, v.Conf)
@@ -928,6 +944,88 @@ func (s *Server) saveStripPresets(w http.ResponseWriter, r *http.Request, sess *
 	s.done(w, r, sess, "/devices/"+id+"#presets", "Сохранено. Алиса узнает о сценах после обновления списка устройств.")
 }
 
+// garlandView - гирлянда Twinkly на странице прибора: что она сообщила о себе
+// и её фильмы со сценами Алисы.
+type garlandView struct {
+	Online bool
+	Name   string
+	Model  string
+	Movies []movieRow
+	Error  string
+}
+
+// movieRow - фильм гирлянды и сцена Алисы. Missing - фильма нет на гирлянде,
+// он есть только в настройках: сцена появится, когда фильм запишут снова.
+type movieRow struct {
+	Index   int
+	UID     string
+	Name    string
+	Missing bool
+	Scenes  []choice
+}
+
+func (s *Server) garlandView(g *twinkly.Device, dc config.Device, d *draft) *garlandView {
+	v := &garlandView{Online: g.Garland(), Name: dc.Name, Model: g.Model()}
+	if d != nil && d.section == "movies" {
+		v.Error = d.err
+	}
+	movies := dc.Movies
+	if d != nil && d.movies != nil {
+		movies = d.movies
+	}
+	names := map[string]string{}
+	for _, m := range g.MoviesList() {
+		names[m.UniqueID] = m.Name
+	}
+	uids := slices.Collect(maps.Keys(names))
+	for uid := range movies {
+		if _, ok := names[uid]; !ok {
+			uids = append(uids, uid)
+		}
+	}
+	slices.Sort(uids)
+	for i, uid := range slices.Compact(uids) {
+		name, onGarland := names[uid]
+		if name == "" {
+			name = uid
+		}
+		v.Movies = append(v.Movies, movieRow{Index: i, UID: uid, Name: name,
+			Missing: !onGarland, Scenes: named(alice.ColorScenes, movies[uid], "-", sceneNames)})
+	}
+	return v
+}
+
+// saveGarlandMovies сохраняет сопоставление фильмов гирлянды сценам Алисы.
+func (s *Server) saveGarlandMovies(w http.ResponseWriter, r *http.Request, sess *session) {
+	id := r.PathValue("id")
+	f := r.PostForm
+	movies := map[string]string{}
+	for i := 0; f.Has(fk("m", i, "id")); i++ {
+		uid, scene := strings.TrimSpace(f.Get(fk("m", i, "id"))), f.Get(fk("m", i, "scene"))
+		if uid == "" || scene == "" {
+			continue
+		}
+		movies[strings.ToUpper(uid)] = scene
+	}
+	err := s.change(f.Get("version"), "devices."+id+".movies", func(c *config.Config) error {
+		d, ok := c.Devices[id]
+		if !ok || d.Source != config.SourceTwinkly {
+			return invalid("Гирлянды %s нет в настройках", id)
+		}
+		d.Movies = nil
+		if len(movies) > 0 {
+			d.Movies = movies
+		}
+		c.Devices[id] = d
+		return nil
+	})
+	if err != nil {
+		s.renderDevice(w, sess, http.StatusBadRequest, id, &draft{section: "movies", err: s.explain("devices."+id, err), movies: movies})
+		return
+	}
+	s.done(w, r, sess, "/devices/"+id+"#movies", "Сохранено. Алиса узнает о сценах после обновления списка устройств.")
+}
+
 // commands - кнопки команд по умениям устройства Алисы: те же команды, что у Алисы.
 // Поле числа заполнено текущим значением.
 func commands(dev alice.Device, id string) []commandView {
@@ -1002,6 +1100,7 @@ func (s *Server) saveDevice(w http.ResponseWriter, r *http.Request, sess *sessio
 			return invalid("Прибора %s нет в настройках", id)
 		}
 		d.Name, d.Room, d.Icon = strings.TrimSpace(f.Get("name")), strings.TrimSpace(f.Get("room")), f.Get("icon")
+		d.ConfirmPower = f.Get("confirm_power") == "true"
 		switch d.Source {
 		case config.SourceDemo:
 			d.Demo = f.Get("demo")
@@ -1015,7 +1114,7 @@ func (s *Server) saveDevice(w http.ResponseWriter, r *http.Request, sess *sessio
 				d.HaID = haID
 			}
 			d.Host = strings.TrimSpace(f.Get("host"))
-		case config.SourceWLED:
+		case config.SourceWLED, config.SourceTwinkly:
 			d.Host = strings.TrimSpace(f.Get("host"))
 		case config.SourceThinQ, config.SourceSmartThings, config.SourcePolaris:
 			if deviceID := strings.TrimSpace(f.Get("device_id")); deviceID != "" {
@@ -1118,6 +1217,71 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, sess *sess
 		return
 	}
 	s.done(w, r, sess, "/", "Прибор "+id+" удалён.")
+}
+
+// turnOffRoom выключает включённые приборы комнаты без скрипта. В браузере те же команды
+// отправляются по одной, чтобы у каждой плитки был свой итог.
+func (s *Server) turnOffRoom(w http.ResponseWriter, r *http.Request, sess *session) {
+	room := strings.TrimSpace(r.PostForm.Get("room"))
+	if room == "" {
+		s.failed(w, r, sess, "/", "Комната не указана.")
+		return
+	}
+	cfg, _ := s.file.Current()
+	var ids []string
+	for id, d := range cfg.Devices {
+		st := s.status(id, d)
+		if d.Room == room && st.Switch && st.On {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	var failed int
+	for _, id := range ids {
+		a := alice.Action{Type: alice.CapOnOff, State: alice.ActionState{Instance: "on", Value: false}}
+		if code := s.gw.Service.Command(r.Context(), id, &a); code != "" {
+			failed++
+		}
+	}
+	if failed > 0 {
+		s.failed(w, r, sess, "/", fmt.Sprintf("Выключено приборов: %d. Не выполнено: %d.", len(ids)-failed, failed))
+		return
+	}
+	if len(ids) == 0 {
+		s.done(w, r, sess, "/", "Включённых приборов в комнате нет.")
+		return
+	}
+	s.done(w, r, sess, "/", fmt.Sprintf("Выключено приборов: %d.", len(ids)))
+}
+
+// renameRoom меняет комнату у всех её приборов одной транзакцией настроек. Одинаковое новое
+// имя у двух комнат объединяет их; пустое имя переносит приборы в список без комнаты.
+func (s *Server) renameRoom(w http.ResponseWriter, r *http.Request, sess *session) {
+	oldRoom := r.PostForm.Get("old_room")
+	newRoom := strings.TrimSpace(r.PostForm.Get("room"))
+	err := s.change(r.PostForm.Get("version"), "devices", func(c *config.Config) error {
+		var changed int
+		for id, d := range c.Devices {
+			if d.Room == oldRoom && oldRoom != "" {
+				d.Room = newRoom
+				c.Devices[id] = d
+				changed++
+			}
+		}
+		if changed == 0 {
+			return invalid("Комнаты «%s» больше нет. Обновите страницу.", oldRoom)
+		}
+		return nil
+	})
+	if err != nil {
+		s.failed(w, r, sess, "/", s.explain("devices", err))
+		return
+	}
+	if newRoom == "" {
+		s.done(w, r, sess, "/", "Приборы перенесены в «Без комнаты».")
+		return
+	}
+	s.done(w, r, sess, "/", "Комната переименована: "+newRoom+".")
 }
 
 // command выполняет команду кнопки тем же путём, что команду Алисы. Кнопка питания из
@@ -1435,6 +1599,9 @@ type hcView struct {
 	Login     hcapi.Login
 	Pending   bool
 	Expires   string
+	// Usage - запросы к облаку за последние 24 часа; UsageWarn - осталось не больше 10 % лимита.
+	Usage     int
+	UsageWarn bool
 	Account   []accountRow
 }
 
@@ -1556,7 +1723,8 @@ func (s *Server) connSummary(cfg *config.Config, v *connectionsView) {
 		y.State, y.Tone, y.Action, y.Link = "аккаунт не привязан", "warn", "Как привязать", "#yandex-link"
 	}
 	hc := connRow{ID: "homeconnect", Name: "Home Connect", Where: "облако", State: "не настроено", Tone: "idle",
-		Devices: used[config.SourceHomeConnectCloud], Action: "Настроить", Link: "#homeconnect"}
+		Devices: used[config.SourceHomeConnectCloud], Action: "Настроить", Link: "#homeconnect",
+		Note: "запросов за 24 часа: " + strconv.Itoa(v.HC.Usage) + " из 1000", NoteWarn: v.HC.UsageWarn}
 	switch {
 	case v.HC.Pending:
 		hc.State, hc.Tone, hc.Action = "ждёт входа по коду", "warn", "Ввести код"
@@ -1672,13 +1840,19 @@ func refreshTo(path, section string) string {
 	return path + "?r=" + strconv.FormatInt(time.Now().UnixMilli(), 10) + "#" + section
 }
 
-// loginRefresh - через сколько секунд страница со входом в Home Connect обновляется сама.
-const loginRefresh = 5
+const (
+	// loginRefresh - через сколько секунд страница со входом в Home Connect обновляется сама.
+	loginRefresh = 5
+	// hcDailyLimit - суточный предел запросов облака Home Connect.
+	hcDailyLimit = 1000
+)
 
 func (s *Server) hcView(cfg *config.Config) hcView {
 	cloud := s.gw.Cloud
 	v := hcView{Config: cfg.HomeConnect, SecretSet: cfg.HomeConnect.ClientSecret != "", Ready: cfg.HomeConnect.Ready(),
 		LoggedIn: cloud.API.LoggedIn(), Connected: cloud.Connected(), Login: cloud.API.LoginState()}
+	v.Usage = metrics.SourceRequests24h(hcapi.SourceName)
+	v.UsageWarn = v.Usage >= hcDailyLimit*9/10
 	v.Config.ClientSecret = ""
 	v.Saved = s.savedView()
 	v.Pending = v.Login.Status == hcapi.LoginPending

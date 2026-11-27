@@ -19,6 +19,7 @@ import (
 	"hcgateway/internal/hclocal"
 	"hcgateway/internal/samsungtv"
 	"hcgateway/internal/tlspsk"
+	"hcgateway/internal/twinkly"
 	"hcgateway/internal/webos"
 	"hcgateway/internal/wled"
 )
@@ -39,8 +40,8 @@ const (
 	awsCertificate = "AWS IoT Certificate"
 )
 
-// ports - порты, по которым поиск узнаёт приборы: лента WLED - 80, прибор Home Connect и
-// кофемашина - 443, телевизор Samsung - 8001, телевизор LG - 3001 и 3000.
+// ports - порты, по которым поиск узнаёт приборы: лента WLED и гирлянда Twinkly - 80,
+// прибор Home Connect и кофемашина - 443, телевизор Samsung - 8001, телевизор LG - 3001 и 3000.
 var ports = []string{"80", "443", "8001", "3001", "3000"}
 
 // Found - прибор, который нашёл поиск. Source - источник в настройках шлюза, Host - IP,
@@ -213,6 +214,8 @@ func Check(ctx context.Context, ip netip.Addr) []Found {
 	if open["80"] {
 		if in, err := wled.Probe(ctx, client, host); err == nil {
 			out = append(out, Found{Source: config.SourceWLED, Host: host, Name: in.Name, Model: in.Arch, MAC: in.MAC})
+		} else if in, err := twinkly.Probe(ctx, client, host); err == nil {
+			out = append(out, Found{Source: config.SourceTwinkly, Host: host, Name: in.Name, Model: in.Model, MAC: in.MAC})
 		}
 	}
 	if open["8001"] {
@@ -304,6 +307,8 @@ func Label(source string) string {
 		return "прибор Home Connect"
 	case config.SourceDeLonghi:
 		return "кофемашина De'Longhi"
+	case config.SourceTwinkly:
+		return "гирлянда Twinkly"
 	}
 	return source
 }

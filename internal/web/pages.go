@@ -1302,7 +1302,7 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request, sess *session) 
 		a.State.Value = raw
 	case alice.CapColor:
 		if a.State.Instance == "rgb" {
-			v, err := strconv.ParseUint(strings.TrimPrefix(raw, "#"), 16, 32)
+			v, err := strconv.ParseUint(strings.TrimPrefix(raw, "#"), 16, 24)
 			if err != nil || len(raw) != 7 {
 				s.answer(w, r, sess, to, false, "Не выполнено: цвет нужен в виде #RRGGBB.")
 				return

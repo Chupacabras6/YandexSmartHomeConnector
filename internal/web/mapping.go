@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"hcgateway/internal/alice"
@@ -167,19 +168,82 @@ func previewOf(next, cur []alice.DeviceInfo, raw string) *previewView {
 	return v
 }
 
-// probe отправляет прибору команду режима, как Алиса: probe - «instance|режим».
+// probe отправляет прибору команду, как Алиса: probe - «instance|режим» для режимов,
+// «range|строка» для чисел (значение прибора - из поля probe_num_<строка>) и
+// «toggle|строка|вкл|выкл» для переключателей; строка - номер строки редактора,
+// настройка прибора берётся из полей формы этой строки.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
+	form := r.PostForm
+	kind, rest, _ := strings.Cut(form.Get("probe"), "|")
+	var a alice.Action
+	var done string
 	to := "/devices/" + id + "#modes"
-	instance, value, ok := strings.Cut(r.PostForm.Get("probe"), "|")
-	if !ok || !slices.Contains(profile.ModeInstances, instance) || !slices.Contains(profile.ModeValues, value) {
-		s.failed(w, r, sess, to, "Не выполнено: неверный режим.")
-		return
+	switch kind {
+	case "range":
+		to = "/devices/" + id + "#ranges"
+		instance := form.Get("r." + rest + ".instance")
+		if _, ok := profile.RangeUnits[instance]; !ok {
+			s.failed(w, r, sess, to, "Не выполнено: неизвестное умение.")
+			return
+		}
+		raw := strings.TrimSpace(form.Get("probe_num_" + rest))
+		v, err := strconv.ParseFloat(strings.Replace(raw, ",", ".", 1), 64)
+		if err != nil {
+			s.failed(w, r, sess, to, "Не выполнено: "+strconv.Quote(raw)+" - не число.")
+			return
+		}
+		a = alice.Action{Type: alice.CapRange, State: alice.ActionState{Instance: instance, Value: v}}
+		done = "Команда «" + nameOr(rangeInstanceNames, instance) + ": " + raw + "» выполнена."
+	case "toggle":
+		to = "/devices/" + id + "#toggles"
+		row, on, ok := strings.Cut(rest, "|")
+		instance := form.Get("t." + row + ".instance")
+		if !ok || !slices.Contains(profile.ToggleInstances, instance) || (on != "true" && on != "false") {
+			s.failed(w, r, sess, to, "Не выполнено: неизвестное умение.")
+			return
+		}
+		onOff := "выключено"
+		if on == "true" {
+			onOff = "включено"
+		}
+		a = alice.Action{Type: alice.CapToggle, State: alice.ActionState{Instance: instance, Value: on == "true"}}
+		done = "Команда «" + nameOr(toggleInstanceNames, instance) + ": " + onOff + "» выполнена."
+	default:
+		instance, value := kind, rest
+		if !slices.Contains(profile.ModeInstances, instance) || !slices.Contains(profile.ModeValues, value) {
+			s.failed(w, r, sess, to, "Не выполнено: неверный режим.")
+			return
+		}
+		a = alice.Action{Type: alice.CapMode, State: alice.ActionState{Instance: instance, Value: value}}
+		done = "Команда «" + nameOr(modeInstanceNames, instance) + ": " + nameOr(modeValueNames, value) + "» выполнена."
 	}
-	a := alice.Action{Type: alice.CapMode, State: alice.ActionState{Instance: instance, Value: value}}
 	if code := s.gw.Service.Command(r.Context(), id, &a); code != "" {
 		s.failed(w, r, sess, to, "Не выполнено: "+errorTexts[code]+" ("+code+").")
 		return
 	}
-	s.done(w, r, sess, to, "Команда «"+nameOr(modeInstanceNames, instance)+": "+nameOr(modeValueNames, value)+"» выполнена.")
+	s.done(w, r, sess, to, done)
+}
+
+// copySources - другие приборы того же типа с собственными сопоставлениями: откуда можно
+// скопировать. Сортировка по имени, при равных именах - по идентификатору.
+func (s *Server) copySources(cfg *config.Config, id, haType string) []choice {
+	var out []choice
+	for other, o := range cfg.Devices {
+		if other == id {
+			continue
+		}
+		hc, ok := s.gw.HomeConnect(other)
+		if !ok || hc.Appliance.Describe().Type != haType || o.Profile == nil {
+			continue
+		}
+		out = append(out, choice{Value: other, Label: o.Name})
+	}
+	slices.SortFunc(out, func(a, b choice) int {
+		if c := strings.Compare(a.Label, b.Label); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Value, b.Value)
+	})
+	return out
 }

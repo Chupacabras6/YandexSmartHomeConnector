@@ -439,6 +439,75 @@ func TestProfileEdit(t *testing.T) {
 	}
 }
 
+func TestProfileBulk(t *testing.T) {
+	f := newFixture(t, demoConfig)
+	f.writeUser(testPassword)
+	f.login()
+	f.get("/devices/oven")
+
+	// «Сохранить всё»: два раздела одним запросом, оба сохраняются.
+	form := url.Values{
+		"sections": {"modes,toggles"},
+		"m.0.instance": {"program"}, "m.0.source": {"programs"},
+		"m.0.k.0": {"Cooking.Oven.Program.HeatingMode.HotAir"}, "m.0.v.0": {"baking"},
+		"t.0.instance": {"pause"},
+		"t.1.instance": {"backlight"}, "t.1.setting": {"Cooking.Oven.Setting.Light.Cavity.001.Power"},
+		"t.1.on": {"true"}, "t.1.off": {"false"},
+	}
+	status, _, to := f.post("/devices/oven/profile/bulk", form)
+	if status != http.StatusSeeOther || to != "/devices/oven#tab-map" {
+		t.Fatalf("bulk: %d %s", status, to)
+	}
+	p := f.config().Devices["oven"].Profile
+	if p == nil || len(p.Modes) != 1 || p.Modes[0].Programs["Cooking.Oven.Program.HeatingMode.HotAir"] != "baking" {
+		t.Fatalf("режимы не сохранены: %+v", p)
+	}
+	if len(p.Toggles) != 2 || p.Toggles[1].Instance != "backlight" || p.Toggles[1].On != "true" {
+		t.Fatalf("переключатели не сохранены: %+v", p)
+	}
+	hc, _ := f.gw.HomeConnect("oven")
+	if len(hc.Profile.ProgramMode().Programs) != 1 {
+		t.Fatal("профиль не применён")
+	}
+
+	// Пустой список разделов ничего не меняет.
+	f.get("/devices/oven")
+	if status, _, _ := f.post("/devices/oven/profile/bulk", url.Values{"sections": {""}}); status != http.StatusSeeOther {
+		t.Fatalf("пустые разделы: %d", status)
+	}
+	if p := f.config().Devices["oven"].Profile; p == nil || len(p.Modes) != 1 || len(p.Toggles) != 2 {
+		t.Fatalf("пустой список изменил профиль: %+v", p)
+	}
+
+	// Слишком длинное значение отклоняется целиком, профиль не меняется.
+	f.get("/devices/oven")
+	long := strings.Repeat("x", maxValue+1)
+	var body string
+	status, _, to = f.post("/devices/oven/profile/bulk", url.Values{
+		"sections": {"default_program"}, "default_program": {long},
+	})
+	if status != http.StatusSeeOther || !strings.Contains(to, "#tab-map") {
+		t.Fatalf("длинное значение: %d %s", status, to)
+	}
+	_, body = f.get("/devices/oven")
+	if !strings.Contains(body, "значение длиннее") {
+		t.Fatalf("нет сообщения об отказе: %s", body)
+	}
+
+	// Неизвестное умение в переключателях не мешает сохранить второй раздел.
+	f.get("/devices/oven")
+	if status, _, _ := f.post("/devices/oven/profile/bulk", url.Values{
+		"sections": {"toggles,default_program"},
+		"t.0.instance": {"pause"}, "t.0.delete": {"1"},
+		"default_program": {"Cooking.Oven.Program.HeatingMode.PizzaSetting"},
+	}); status != http.StatusSeeOther {
+		t.Fatalf("частичный bulk: %d", status)
+	}
+	if p := f.config().Devices["oven"].Profile; p == nil || p.Toggles == nil || p.DefaultProgram != "Cooking.Oven.Program.HeatingMode.PizzaSetting" {
+		t.Fatalf("частичный bulk не сработал: %+v", p)
+	}
+}
+
 func TestConnections(t *testing.T) {
 	f := newFixture(t, "yandex:\n  client_id: yandex\n  client_secret: 0123456789abcdef\n")
 	f.writeUser(testPassword)
@@ -1282,6 +1351,35 @@ func TestEditorHelpers(t *testing.T) {
 	}
 }
 
+// «Проверить» у чисел и переключателей: неверное значение или умение отклоняются,
+// переход - к разделу формы. Успешная команда зависит от состояния прибора, её здесь не проверяем.
+func TestProbeRangeToggle(t *testing.T) {
+	f := newFixture(t, demoConfig)
+	f.writeUser(testPassword)
+	f.login()
+	f.get("/devices/oven") // csrf и версия страницы для форм
+	if _, _, to := f.post("/devices/oven/probe", url.Values{
+		"probe": {"range|0"}, "r.0.instance": {"temperature"}, "probe_num_0": {"много"},
+	}); to != "/devices/oven#ranges" {
+		t.Fatalf("проверка числа: переход %q", to)
+	}
+	if _, body := f.get("/devices/oven"); !strings.Contains(body, "не число") {
+		t.Fatal("нечисловое значение принято")
+	}
+	f.post("/devices/oven/probe", url.Values{
+		"probe": {"range|0"}, "r.0.instance": {"nonsense"}, "probe_num_0": {"180"},
+	})
+	if _, body := f.get("/devices/oven"); !strings.Contains(body, "неизвестное умение") {
+		t.Fatal("неизвестное умение числа принято")
+	}
+	f.post("/devices/oven/probe", url.Values{
+		"probe": {"toggle|0|true"}, "t.0.instance": {"nonsense"},
+	})
+	if _, body := f.get("/devices/oven"); !strings.Contains(body, "неизвестное умение") {
+		t.Fatal("неизвестный переключатель принят")
+	}
+}
+
 func TestUnmapped(t *testing.T) {
 	p := &profile.Profile{YandexType: "cooking", OnOff: "none", Properties: []profile.Property{{Type: "float", Instance: "temperature", Status: "t"}}}
 	st := appliance.State{Values: map[string]any{"t": 20.0, "flag": true, "mode": "A", "alarm": appliance.EventPresent, "num": 3.0}}
@@ -1307,18 +1405,31 @@ func TestEditorKeepsRangeFallback(t *testing.T) {
 	}
 }
 
-// Сохранение режимов из редактора не теряет поля, которых в форме нет.
-func TestEditorKeepsModeExtras(t *testing.T) {
-	builtin := &profile.Profile{Modes: []profile.Mode{{Instance: "fan_speed", Option: "a", FallbackOption: "b",
-		Values: map[string]string{"low": "low"}, AlsoValues: map[string]string{"quiet": "low", "max": "turbo"}}}}
-	te := &editTarget{builtin: builtin}
-	patch := &profile.Profile{Modes: []profile.Mode{{Instance: "fan_speed", Option: "a", Values: map[string]string{"low": "low", "max": "high"}}}}
-	next := applyField(te, "modes", patch, false)
-	m := next.Modes[0]
-	if m.FallbackOption != "b" || m.AlsoValues["quiet"] != "low" {
+// Форма режимов несёт запасную настройку и другие значения: они уходят в профиль как введены,
+// а строка с отметкой «удалить» в сопоставление не попадает.
+func TestEditorModeExtras(t *testing.T) {
+	form := url.Values{"op": {"save"}, "m.0.instance": {"fan_speed"}, "m.0.source": {"Ventilation"},
+		"m.0.k.0": {"Level01"}, "m.0.v.0": {"one"},
+		"m.0.k.1": {"Level03"}, "m.0.v.1": {"two"}, "m.0.k.1.delete": {"1"},
+		"m.0.fallback": {"b.mode"}, "m.0.also": {"quiet = low, max = turbo"}}
+	p, err := parseField("modes", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Modes) != 1 {
+		t.Fatalf("режимы: %+v", p.Modes)
+	}
+	m := p.Modes[0]
+	if m.Option != "Ventilation" || m.FallbackOption != "b.mode" {
 		t.Fatalf("режим: %+v", m)
 	}
-	if _, ok := m.AlsoValues["max"]; ok {
-		t.Fatalf("значение из values осталось в also_values: %+v", m.AlsoValues)
+	if m.Values["Level01"] != "one" {
+		t.Fatalf("значение: %+v", m.Values)
+	}
+	if _, ok := m.Values["Level03"]; ok {
+		t.Fatalf("удалённая строка осталась: %+v", m.Values)
+	}
+	if m.AlsoValues["quiet"] != "low" || m.AlsoValues["max"] != "turbo" {
+		t.Fatalf("другие значения: %+v", m.AlsoValues)
 	}
 }

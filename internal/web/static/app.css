@@ -39,6 +39,14 @@ table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-weight:600;font-size:13px;color:var(--muted)}
 .wrap{overflow-x:auto}
+.search-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+.draft-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0;padding:10px 12px;border:1px solid var(--note);border-radius:var(--radius);background:var(--note-bg)}
+.draft-bar [data-draft-count]{flex:1;min-width:200px;color:var(--note)}
+tr.row-focus>td{background:var(--ok-bg)}
+label.row-focus,input.row-focus{background:var(--ok-bg);border-radius:8px}
+#copy form{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+#copy label{display:flex;gap:8px;align-items:center;margin:0}
+#copy .muted{flex-basis:100%;margin:0}
 #values td:nth-child(2),#values-empty td:nth-child(2){overflow-wrap:anywhere}
 input,select,textarea,button,.button{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--fg);max-width:100%}
 textarea{width:100%}
@@ -72,6 +80,7 @@ tr.stale td{color:var(--muted)}
 .chip.warn{background:var(--note-bg);color:var(--note)}.chip.warn::before{width:9px;height:8px;border-radius:0;background:var(--note);box-shadow:none;clip-path:polygon(50% 0,100% 100%,0 100%)}
 .chip.err{background:var(--err-bg);color:var(--err)}.chip.err::before{width:6px;height:6px;margin:0 1px;border-radius:1px;background:var(--err);box-shadow:none;transform:rotate(45deg)}
 .chip.off{background:transparent;color:var(--muted);border-style:dashed;border-color:var(--muted)}.chip.off::before{box-shadow:none;border:1.5px dashed var(--muted)}
+a.chip{text-decoration:none}
 .state .chip+.chip{margin-left:4px}
 .attention{display:flex;gap:4px 8px;align-items:flex-start;padding:10px 14px;border-radius:12px;margin:0 0 12px;background:var(--note-bg);color:var(--note)}
 .attention>span,.attention>a:only-of-type{flex:1;min-width:0}
@@ -90,6 +99,8 @@ details.field[open]>summary{margin-bottom:8px}
 .tabs a:hover{text-decoration:none;background:var(--surface)}
 .tabs a.on{background:var(--surface);color:var(--accent);box-shadow:var(--shadow)}
 fieldset{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:10px 14px}
+fieldset details{margin-top:10px}
+fieldset summary{cursor:pointer}
 legend{padding:0 6px}
 label{display:block;margin:10px 0}
 label.inline{display:inline-flex;align-items:center;gap:6px;margin:0 0 0 12px}

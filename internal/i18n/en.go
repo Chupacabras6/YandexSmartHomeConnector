@@ -1617,4 +1617,12 @@ var enPairs = [][2]string{
 	{"В ZIP входят настройки без секретов и список файлов data_dir с датами и размерами, без их содержимого.", "The ZIP contains settings without secrets and a list of data_dir files with dates and sizes, without their contents."},
 	{"Не удалось подготовить копию настроек.", "Could not prepare the settings copy."},
 	{"Скачать копию настроек", "Download settings copy"},
+	{"Предложить сопоставления", "Suggest mappings"},
+	{"Шлюз предложил пары имён прибора и значений профиля. Примите или отклоните каждую.", "The gateway suggested device name to profile value pairs. Accept or reject each."},
+	{"Имя прибора", "Device name"},
+	{"Раздел", "Section"},
+	{"Предложений нет.", "No suggestions."},
+	{"Принять всё", "Accept all"},
+	{"Отклонить всё", "Reject all"},
+	{"Прибор не найден", "Device not found"},
 }

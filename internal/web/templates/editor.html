@@ -48,37 +48,44 @@
 <p class="muted">Один режим Алисы - одному варианту; «-» - Алиса его не видит.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 {{range $e.Modes}}{{$m := .}}<fieldset><legend>Режим Алисы <select name="m.{{.Index}}.instance">{{template "opts" .Instances}}</select> выбирает {{.SourceLabel}}
-<input type="hidden" name="m.{{.Index}}.source" value="{{.Source}}"><label class="inline"><input type="checkbox" name="m.{{.Index}}.delete" value="1"> удалить режим</label></legend>
-<div class="wrap"><table><tr><th>Программа или значение прибора</th><th>Режим Алисы</th></tr>
-{{range .Rows}}<tr><td>{{if .Key}}<span title="{{.Key}}">{{.Label}}</span>{{if .Now}} <span class="chip run">сейчас</span>{{end}}{{if .Missing}} <span class="muted">нет у прибора</span>{{end}}<input type="hidden" name="m.{{$m.Index}}.k.{{.Index}}" value="{{.Key}}">{{else}}<input name="m.{{$m.Index}}.k.{{.Index}}"{{if eq $m.Source "programs"}} list="dl-programs"{{end}} placeholder="другое значение" data-map>{{end}}</td>
-<td><select name="m.{{$m.Index}}.v.{{.Index}}">{{template "opts" .Choices}}</select>{{if and $e.ProbeAction .Probe $m.Instance}} <button formaction="{{$e.ProbeAction}}" name="probe" value="{{$m.Instance}}|{{.Probe}}" title="Отправить прибору ту же команду, что Алиса">Проверить</button>{{end}}</td></tr>{{end}}
-</table></div></fieldset>{{end}}
+<label class="inline"><input type="checkbox" name="m.{{.Index}}.delete" value="1"> удалить режим</label></legend>
+<input type="hidden" name="m.{{.Index}}.source" value="{{.Source}}">
+<div class="wrap"><table><tr><th>Программа или значение прибора</th><th>Режим Алисы</th><th></th></tr>
+{{range .Rows}}<tr><td>{{if .Key}}<span title="{{.Key}}">{{.Label}}</span>{{if .Now}} <span class="chip run">сейчас</span>{{end}}{{if .Missing}} <span class="muted">нет у прибора</span>{{end}} <span class="hint">{{.Key}}</span><input type="hidden" name="m.{{$m.Index}}.k.{{.Index}}" value="{{.Key}}">{{else}}<input name="m.{{$m.Index}}.k.{{.Index}}"{{if eq $m.Source "programs"}} list="dl-programs"{{end}} placeholder="другое значение" data-map> <span class="muted">новый</span>{{end}}</td>
+<td><select name="m.{{$m.Index}}.v.{{.Index}}">{{template "opts" .Choices}}</select></td>
+<td>{{if and $e.ProbeAction .Probe $m.Instance}} <button formaction="{{$e.ProbeAction}}" name="probe" value="{{$m.Instance}}|{{.Probe}}" title="Отправить прибору ту же команду, что Алиса">Проверить</button>{{end}}{{if .Key}} <label class="inline"><input type="checkbox" name="m.{{$m.Index}}.k.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td></tr>{{end}}
+</table></div>
+{{if ne $m.Source "programs"}}<details><summary>Дополнительно</summary>
+<label>Запасная настройка <input name="m.{{$m.Index}}.fallback" value="{{$m.Fallback}}" data-map><span class="hint">если у прибора нет этой настройки или у неё нет значений</span></label>
+<label>Также значения <input name="m.{{$m.Index}}.also" value="{{$m.Also}}" data-map><span class="hint">другие значения прибора, через запятую: значение=режим</span></label>
+</details>{{end}}
+</fieldset>{{end}}
 <p>Новый режим Алисы: <select name="m.new.instance">{{template "opts" $e.NewModeInstances}}</select> выбирает <select name="m.new.source">{{template "opts" $e.NewModeSources}}</select></p>
 {{template "buttons" .}}</form></section>{{end}}
 
 {{with .Sections.ranges}}<section class="field" id="ranges">{{template "head" .}}
 <p class="muted">Пустые «от», «до» и шаг берутся из описания прибора.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
-<div class="wrap"><table><tr><th>Число Алисы</th><th>Параметр прибора</th><th>Единица</th><th>От</th><th>До</th><th>Шаг</th><th></th></tr>
+<div class="wrap"><table><tr><th>Число Алисы</th><th>Параметр прибора</th><th>Единица</th><th>От</th><th>До</th><th>Шаг</th><th></th>{{if $e.ProbeAction}}<th>Проверка</th>{{end}}</tr>
 {{range $e.Ranges}}<tr><td><select name="r.{{.Index}}.instance">{{template "opts" .Instances}}</select></td>
 <td><input name="r.{{.Index}}.option" value="{{.Option}}" list="dl-numeric" data-map><span class="hint" data-hint>{{.Hint}}</span>{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</td>
 <td><select name="r.{{.Index}}.unit">{{template "opts" .Units}}</select></td>
 <td><input name="r.{{.Index}}.min" value="{{.Min}}" inputmode="decimal" size="6"></td>
 <td><input name="r.{{.Index}}.max" value="{{.Max}}" inputmode="decimal" size="6"></td>
 <td><input name="r.{{.Index}}.precision" value="{{.Precision}}" inputmode="decimal" size="4"></td>
-<td>{{if .New}}<span class="muted">новый</span>{{else}}<label><input type="checkbox" name="r.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td></tr>{{end}}
+<td>{{if .New}}<span class="muted">новый</span>{{else}}<label><input type="checkbox" name="r.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td>{{if $e.ProbeAction}}<td>{{if not .New}}<input name="probe_num_{{.Index}}" inputmode="decimal" size="5" placeholder="значение"> <button formaction="{{$e.ProbeAction}}" name="probe" value="range|{{.Index}}" title="Отправить прибору ту же команду, что Алиса">Проверить</button>{{end}}</td>{{end}}</tr>{{end}}
 </table></div>
 {{template "buttons" .}}</form></section>{{end}}
 
 {{with .Sections.toggles}}<section class="field" id="toggles">{{template "head" .}}
 <p class="muted">Паузе настройка прибора не нужна, остальным - флаг или свойство со значениями «включено» и «выключено».</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
-<div class="wrap"><table><tr><th>Переключатель Алисы</th><th>Настройка прибора</th><th>Включено</th><th>Выключено</th><th></th></tr>
+<div class="wrap"><table><tr><th>Переключатель Алисы</th><th>Настройка прибора</th><th>Включено</th><th>Выключено</th><th></th>{{if $e.ProbeAction}}<th>Проверка</th>{{end}}</tr>
 {{range $e.Toggles}}<tr><td><select name="t.{{.Index}}.instance">{{template "opts" .Instances}}</select></td>
 <td><input name="t.{{.Index}}.setting" value="{{.Setting}}" list="dl-settings" placeholder="не нужна для pause" data-map><span class="hint" data-hint>{{.Hint}}</span>{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</td>
 <td><input name="t.{{.Index}}.on" value="{{.On}}" size="10" placeholder="true"></td>
 <td><input name="t.{{.Index}}.off" value="{{.Off}}" size="10" placeholder="false"></td>
-<td>{{if .New}}<span class="muted">новый</span>{{else}}<label><input type="checkbox" name="t.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td></tr>{{end}}
+<td>{{if .New}}<span class="muted">новый</span>{{else}}<label><input type="checkbox" name="t.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td>{{if $e.ProbeAction}}<td>{{if not .New}} <button formaction="{{$e.ProbeAction}}" name="probe" value="toggle|{{.Index}}|true" title="Отправить прибору ту же команду, что Алиса">вкл</button> <button formaction="{{$e.ProbeAction}}" name="probe" value="toggle|{{.Index}}|false" title="Отправить прибору ту же команду, что Алиса">выкл</button>{{end}}</td>{{end}}</tr>{{end}}
 </table></div>
 {{template "buttons" .}}</form></section>{{end}}
 

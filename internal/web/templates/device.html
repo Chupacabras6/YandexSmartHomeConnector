@@ -134,10 +134,33 @@
 </table></div>
 <p><button class="primary">Сохранить</button></p>
 </form></section>{{end}}
+{{if or .CopyFrom .CanMoveToType}}<section class="field" id="copy"><h2>Копирование сопоставлений</h2>
+{{with .CopyFrom}}<form method="post" action="/devices/{{$p.Data.ID}}/profile/copy" data-confirm-copy>
+{{template "keys" $p}}<label>Скопировать сопоставления с: <select name="from">{{template "opts" .}}</select></label> <button>Копировать</button>
+<p class="muted">Копирование заменяет сопоставления этого прибора; идентификатор прибора не меняется, сценарии Алисы продолжают работать. В списке - только приборы того же типа.</p>
+</form>{{end}}
+{{if .CanMoveToType}}<form method="post" action="/devices/{{$p.Data.ID}}/profile/move-to-type" data-confirm-move="{{$p.Data.TypeName}}">
+{{template "keys" $p}}<button>Перенести в профиль типа «{{$p.Data.TypeName}}»</button>
+</form>{{end}}
+</section>{{end}}
 {{with .Mappings}}<section class="field" id="summary"><h2>Сводка сопоставлений</h2>
 <p class="muted">Откуда Алиса берёт каждое умение и что видит сейчас.</p>
+<div class="search-bar" data-mapping-filter>
+<input type="search" placeholder="Поиск по ключу или умению..." data-mapping-search style="flex:2;min-width:200px">
+<select data-mapping-section style="min-width:140px">
+<option value="">Все разделы</option>
+<option value="on_off">Что делает «включи»</option>
+<option value="modes">Режимы</option>
+<option value="ranges">Числовые параметры</option>
+<option value="toggles">Переключатели</option>
+<option value="properties">Свойства</option>
+<option value="events">События прибора</option>
+<option value="color">Цвет</option>
+</select>
+<span class="muted" data-mapping-count></span>
+</div>
 <div class="wrap"><table><thead><tr><th>Функция прибора</th><th>Сейчас</th><th>Пересчёт</th><th>Умение Алисы</th><th>Алиса видит</th><th></th></tr></thead><tbody id="mappings">
-{{range .}}<tr><td>{{if .Program}}программа прибора{{else}}<code title="{{.Key}}">{{.Label}}</code>{{with .Note}} <span class="muted">{{.}}</span>{{end}}{{end}}</td><td>{{or .Now "-"}}</td><td>{{or .Convert "-"}}</td><td>{{.Alice}}</td><td>{{or .Value "-"}}</td><td><a href="#{{.Section}}">Изменить</a></td></tr>{{end}}
+{{range .}}<tr data-section="{{.Section}}"{{if .Key}} data-key="{{.Key}}"{{end}}><td>{{if .Program}}программа прибора{{else}}<code title="{{.Key}}">{{.Label}}</code>{{with .Note}} <span class="muted">{{.}}</span>{{end}}{{end}}</td><td>{{or .Now "-"}}</td><td>{{or .Convert "-"}}</td><td>{{.Alice}}</td><td>{{or .Value "-"}}</td><td><a href="#{{.Section}}">Изменить</a></td></tr>{{end}}
 </tbody></table></div></section>{{end}}
 {{with .Unmapped}}<section class="field" id="unmapped"><h2>Не сопоставлено</h2>
 <p class="muted">Эти значения прибор сообщает, но их не берёт ни Алиса, ни сам шлюз.</p>
@@ -151,7 +174,24 @@
 {{range .Items}}<tr><td>{{.Label}} <span class="tech">{{.Tech}}</span></td><td>{{.Value}}</td><td>{{if .Change}}<span class="chip {{.Tone}}">{{.Change}}</span>{{else}}<span class="muted">не изменится</span>{{end}}</td></tr>{{end}}
 </table></div>{{end}}
 <details><summary>JSON для Яндекса</summary><pre><code>{{.JSON}}</code></pre></details></section>{{end}}
-{{with .Editor}}<p class="muted">Каждый раздел сохраняется своей кнопкой и заменяет унаследованное целиком.</p>
-{{template "editor" .}}{{end}}
+{{/* Предложения сопоставлений из описания прибора по встроенным профилям. */}}
+<section class="field suggest-card" id="suggest" hidden>
+<h2>Предложить сопоставления</h2>
+<p class="muted">Шлюз предложил пары имён прибора и значений профиля. Примите или отклоните каждую.</p>
+<div class="wrap"><table><thead><tr><th>Имя прибора</th><th>Раздел</th><th></th></tr></thead>
+<tbody id="suggest-body"></tbody></table></div>
+<p id="suggest-empty" class="muted" hidden>Предложений нет.</p>
+<p><button type="button" class="primary" id="suggest-accept-all" hidden>Принять всё</button>
+<button type="button" id="suggest-reject-all" hidden>Отклонить всё</button></p>
+</section>
+<button type="button" class="primary" id="suggest-btn">Предложить сопоставления</button>
+
+{{with .Editor}}
+<div class="draft-bar" id="map-draft" data-bulk-action="/devices/{{$p.Data.ID}}/profile/bulk" hidden>
+<span data-draft-count></span> <button type="button" class="primary" data-draft-save>Сохранить всё</button> <button type="button" data-draft-cancel>Отменить все правки</button>
+</div>
+<p class="muted">Каждый раздел сохраняется своей кнопкой и заменяет унаследованное целиком.</p>
+<div id="map-editor">{{template "editor" .}}</div>
+{{end}}
 </div>{{end}}
 {{end}}{{end}}

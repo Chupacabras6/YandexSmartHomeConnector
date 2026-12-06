@@ -292,8 +292,20 @@ function chip(tone, text) {
 }
 
 // stateChips - метка состояния и, если прибор требует внимания, метка с причиной.
-function stateChips(tone, text, notice) {
-  return notice ? [chip(tone, text), chip("warn", notice)] : [chip(tone, text)];
+// noticeHref - адрес для метки причины: метка становится ссылкой на этот адрес.
+function stateChips(tone, text, notice, noticeHref) {
+  if (!notice) {
+    return [chip(tone, text)];
+  }
+  const warn = chip("warn", notice);
+  if (!noticeHref) {
+    return [chip(tone, text), warn];
+  }
+  const link = document.createElement("a");
+  link.href = noticeHref;
+  link.className = warn.className;
+  link.replaceChildren(...warn.childNodes);
+  return [chip(tone, text), link];
 }
 
 // bindStream наблюдает за потоком SSE: событие reload от шлюза (настройки изменились,
@@ -377,6 +389,31 @@ function bindPowerConfirm(form) {
   form.addEventListener("submit", (e) => {
     const name = form.dataset.confirmPower;
     if (name && !window.confirm(trf("Подтвердить команду питания прибора «%s»?", name))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  });
+}
+
+// bindCopyConfirm просит подтверждение перед копированием сопоставлений: сопоставления
+// этого прибора заменяются.
+function bindCopyConfirm(form) {
+  form.addEventListener("submit", (e) => {
+    const sel = form.querySelector("select[name=from]");
+    const name = sel && sel.selectedOptions.length ? sel.selectedOptions[0].textContent : "";
+    if (name && !window.confirm(trf("Скопировать сопоставления с прибора %s? Сопоставления этого прибора будут заменены.", name))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  });
+}
+
+// bindMoveConfirm просит подтверждение перед переносом сопоставлений в профиль типа:
+// их увидят все приборы этого типа.
+function bindMoveConfirm(form) {
+  form.addEventListener("submit", (e) => {
+    const type = form.dataset.confirmMove;
+    if (type && !window.confirm(trf("Сопоставления прибора станут профилем типа «%s». Их увидят все приборы этого типа. Продолжить?", type))) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -499,6 +536,33 @@ function updateAttention(bar, rows) {
   bar.hidden = !filter && parts.length === 0;
 }
 
+// Фильтр сводки сопоставлений: поиск по тексту строки и фильтр по разделу.
+function filterMappings() {
+  const searchInput = document.querySelector("[data-mapping-search]");
+  const sectionSelect = document.querySelector("[data-mapping-section]");
+  const tbody = document.getElementById("mappings");
+  const countEl = document.querySelector("[data-mapping-count]");
+  if (!searchInput || !sectionSelect || !tbody) {
+    return;
+  }
+  const query = searchInput.value.trim().toLocaleLowerCase();
+  const section = sectionSelect.value;
+  let shown = 0;
+  const total = tbody.querySelectorAll("tr").length;
+  tbody.querySelectorAll("tr").forEach((row) => {
+    const rowSection = row.dataset.section || "";
+    const rowText = row.textContent.toLocaleLowerCase();
+    const match = (!query || rowText.includes(query)) && (!section || rowSection === section);
+    row.hidden = !match;
+    if (match) {
+      shown++;
+    }
+  });
+  if (countEl) {
+    countEl.textContent = shown === total ? "" : trf("Найдено: %s из %s", shown, total);
+  }
+}
+
 // Фильтр складывается с серверным фильтром «требует внимания»: прибор должен пройти оба.
 // Ищем по всему тексту плитки: там имя, комната, источник, состояние и показания.
 function filterDevices() {
@@ -541,7 +605,8 @@ function bindDevices(list) {
       tile.classList.remove("run", "idle", "off", "warn", "err");
       tile.classList.add(d.tone);
       tile.dataset.problem = d.problem ? "1" : "0";
-      tile.querySelector(".state").replaceChildren(...stateChips(d.tone, d.state, d.notice));
+      const nomap = d.problem === "nomap" ? "/devices/" + encodeURIComponent(d.id) + "#tab-map" : null;
+      tile.querySelector(".state").replaceChildren(...stateChips(d.tone, d.state, d.notice, nomap));
       const vals = tile.querySelector(".vals");
       vals.textContent = d.values;
       vals.hidden = !d.values;
@@ -792,6 +857,44 @@ function prefill(section) {
   }
 }
 
+// «Изменить» в сводке: после перехода к разделу подсветить строку редактора с этим ключом.
+function bindMappingJump() {
+  const tbody = document.getElementById("mappings");
+  if (!tbody) {
+    return;
+  }
+  tbody.addEventListener("click", (e) => {
+    const a = e.target.closest("a");
+    if (!a) {
+      return;
+    }
+    const row = a.closest("tr");
+    const key = row && row.dataset.key;
+    const section = row && row.dataset.section;
+    if (!key || !section) {
+      return;
+    }
+    setTimeout(() => focusMappingRow(section, key), 60);
+  });
+}
+
+function focusMappingRow(section, key) {
+  const el = document.getElementById(section);
+  if (!el) {
+    return;
+  }
+  reveal(el);
+  const input = Array.from(el.querySelectorAll("input, select, textarea")).find((i) => i.value === key);
+  if (!input) {
+    return;
+  }
+  const target = input.closest("tr") || input.closest("label") || input;
+  target.scrollIntoView({ block: "center" });
+  target.classList.add("row-focus");
+  clearTimeout(target._focusTimer);
+  target._focusTimer = setTimeout(() => target.classList.remove("row-focus"), 2000);
+}
+
 // Таблицы с заголовком из трёх и более колонок на узком экране - карточки: у каждой ячейки
 // подпись её колонки.
 function bindCards(table) {
@@ -898,6 +1001,7 @@ function bindForms() {
     form.addEventListener("input", mark);
     form.addEventListener("change", mark);
   });
+  bindDraftBar(dirty, () => { leaving = true; });
   document.addEventListener("submit", (e) => {
     const form = e.target;
     if (form.dataset.busy) {
@@ -949,6 +1053,106 @@ function bindForms() {
   });
 }
 
+// Черновик вкладки «Сопоставления»: несохранённые правки копятся в браузере, «Сохранить всё»
+// отправляет их одним запросом, «Отменить все правки» возвращает поля к последним сохранённым.
+// Черновик живёт только в браузере и пропадает при перезагрузке страницы.
+function bindDraftBar(dirty, markLeaving) {
+  const editor = document.querySelector("#map-editor");
+  const bar = document.querySelector("#map-draft");
+  if (!editor || !bar) {
+    return;
+  }
+  const forms = Array.from(editor.querySelectorAll("section.field > form"));
+  const controls = (form) => Array.from(form.querySelectorAll("input,select,textarea"));
+  const stateOf = (el) => (el.type === "checkbox" || el.type === "radio" ? el.checked : el.value);
+  const baseline = new Map();
+  forms.forEach((form) => baseline.set(form, controls(form).map(stateOf)));
+  const draft = new Set();
+  const titleOf = (form) => {
+    const section = form.closest("section");
+    const head = section && section.querySelector("h3");
+    return head ? head.textContent.trim() : "";
+  };
+  const update = () => {
+    bar.hidden = draft.size === 0;
+    if (draft.size === 0) {
+      return;
+    }
+    const titles = Array.from(draft, titleOf).filter(Boolean).join(", ");
+    const count = trf("Разделов с правками: %s", draft.size);
+    bar.querySelector("[data-draft-count]").textContent = titles ? count + " · " + titles : count;
+  };
+  forms.forEach((form) => {
+    const check = () => {
+      const base = baseline.get(form);
+      const changed = controls(form).some((el, i) => stateOf(el) !== base[i]);
+      if (changed) {
+        draft.add(form);
+      } else {
+        draft.delete(form);
+      }
+      update();
+    };
+    form.addEventListener("input", check);
+    form.addEventListener("change", check);
+  });
+  bar.querySelector("[data-draft-save]").addEventListener("click", () => {
+    if (draft.size === 0) {
+      return;
+    }
+    const first = forms[0];
+    const csrf = first.querySelector("input[name=csrf]");
+    const version = first.querySelector("input[name=version]");
+    const fd = new FormData();
+    fd.append("sections", Array.from(draft, (form) => form.closest("section").id).join(","));
+    if (csrf) {
+      fd.append("csrf", csrf.value);
+    }
+    if (version) {
+      fd.append("version", version.value);
+    }
+    draft.forEach((form) => {
+      for (const pair of new FormData(form).entries()) {
+        if (pair[0] !== "csrf" && pair[0] !== "version") {
+          fd.append(pair[0], pair[1]);
+        }
+      }
+    });
+    const bulk = document.createElement("form");
+    bulk.method = "post";
+    bulk.action = bar.dataset.bulkAction;
+    for (const pair of fd.entries()) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = pair[0];
+      input.value = pair[1];
+      bulk.appendChild(input);
+    }
+    document.body.appendChild(bulk);
+    dirty.clear();
+    draft.clear();
+    markLeaving();
+    bulk.submit();
+  });
+  bar.querySelector("[data-draft-cancel]").addEventListener("click", () => {
+    forms.forEach((form) => {
+      const base = baseline.get(form);
+      controls(form).forEach((el, i) => {
+        if (el.type === "checkbox" || el.type === "radio") {
+          el.checked = base[i];
+        } else {
+          el.value = base[i];
+        }
+      });
+    });
+    editor.querySelectorAll("select").forEach((select) => select.dispatchEvent(new Event("change", { bubbles: true })));
+    dirty.clear();
+    draft.clear();
+    editor.querySelectorAll(".dirty").forEach((el) => el.classList.remove("dirty"));
+    update();
+  });
+}
+
 document.querySelectorAll("select[name=source]").forEach(bindSources);
 document.querySelectorAll("[data-when]").forEach(bindWhen);
 document.querySelectorAll("select[data-fill-name]").forEach(bindName);
@@ -963,10 +1167,16 @@ document.querySelectorAll("input[list]").forEach(bindChoices);
 document.querySelectorAll("[data-hint]").forEach(bindHint);
 document.querySelectorAll("form[data-names]").forEach(bindNames);
 document.querySelectorAll("form[data-confirm-power]").forEach(bindPowerConfirm);
+document.querySelectorAll("form[data-confirm-copy]").forEach(bindCopyConfirm);
+document.querySelectorAll("form[data-confirm-move]").forEach(bindMoveConfirm);
 document.querySelectorAll(".tile-foot form").forEach(bindSwitch);
 document.querySelectorAll("form[data-room-off]").forEach(bindRoomOff);
 document.querySelectorAll("[data-device-filter]").forEach((input) => input.addEventListener("input", filterDevices));
 filterDevices();
+document.querySelectorAll("[data-mapping-search]").forEach((input) => input.addEventListener("input", filterMappings));
+document.querySelectorAll("[data-mapping-section]").forEach((select) => select.addEventListener("change", filterMappings));
+filterMappings();
+bindMappingJump();
 document.querySelectorAll("[data-result]").forEach(bindResult);
 document.querySelectorAll(".wrap > table").forEach(bindCards);
 document.querySelectorAll("[data-copy]").forEach(bindCopy);
@@ -1025,3 +1235,129 @@ if (window.EventSource) {
     }
   });
 }
+
+// Предложения сопоставлений профиля из данных прибора.
+(function () {
+  const btn = document.getElementById("suggest-btn");
+  if (!btn) return;
+  const card = document.getElementById("suggest");
+  const body = document.getElementById("suggest-body");
+  const empty = document.getElementById("suggest-empty");
+  const acceptAll = document.getElementById("suggest-accept-all");
+  const rejectAll = document.getElementById("suggest-reject-all");
+  const deviceID = location.pathname.split("/")[2];
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Загрузка…";
+    try {
+      const resp = await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/suggest", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin"
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      const suggestions = data.suggestions || [];
+      body.innerHTML = "";
+      if (suggestions.length === 0) {
+        empty.hidden = false;
+        card.hidden = false;
+        acceptAll.hidden = true;
+        rejectAll.hidden = true;
+        return;
+      }
+      empty.hidden = true;
+      card.hidden = false;
+      acceptAll.hidden = false;
+      rejectAll.hidden = false;
+      for (const s of suggestions) {
+        const row = document.createElement("tr");
+        const tdName = document.createElement("td");
+        tdName.textContent = s.name;
+        const tdSection = document.createElement("td");
+        tdSection.textContent = s.section;
+        const tdAction = document.createElement("td");
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button";
+        acceptBtn.className = "primary";
+        acceptBtn.textContent = "Принять";
+        acceptBtn.dataset.name = s.name;
+        acceptBtn.dataset.instance = s.instance || "";
+        acceptBtn.dataset.section = s.section || "";
+        const rejectBtn = document.createElement("button");
+        rejectBtn.type = "button";
+        rejectBtn.textContent = "Отклонить";
+        tdAction.appendChild(acceptBtn);
+        tdAction.appendChild(rejectBtn);
+        row.appendChild(tdName);
+        row.appendChild(tdSection);
+        row.appendChild(tdAction);
+        body.appendChild(row);
+      }
+    } catch (e) {
+      console.error("suggest failed:", e);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Предложить сопоставления";
+    }
+  });
+
+  // Принять/отклонить одну строку.
+  body.addEventListener("click", async (e) => {
+    const btn = e.target;
+    if (btn.tagName !== "BUTTON") return;
+    const row = btn.closest("tr");
+    if (!row) return;
+    const name = btn.dataset.name;
+    const instance = btn.dataset.instance;
+    const section = btn.dataset.section;
+    if (btn.textContent === "Принять") {
+      // Отправить принятие на сервер.
+      try {
+        await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ accepts: [{ name, instance, section }] })
+        });
+      } catch (e) { console.error("accept failed:", e); }
+    }
+    row.remove();
+    if (body.children.length === 0) {
+      empty.hidden = false;
+      acceptAll.hidden = true;
+      rejectAll.hidden = true;
+    }
+  });
+
+  // Принять всё.
+  acceptAll.addEventListener("click", async () => {
+    const buttons = body.querySelectorAll("button.primary");
+    for (const btn of buttons) {
+      const name = btn.dataset.name;
+      const instance = btn.dataset.instance;
+      const section = btn.dataset.section;
+      try {
+        await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ accepts: [{ name, instance, section }] })
+        });
+      } catch (e) { console.error("accept-all failed:", e); }
+    }
+    body.innerHTML = "";
+    empty.hidden = false;
+    acceptAll.hidden = true;
+    rejectAll.hidden = true;
+  });
+
+  // Отклонить всё.
+  rejectAll.addEventListener("click", () => {
+    body.innerHTML = "";
+    empty.hidden = false;
+    acceptAll.hidden = true;
+    rejectAll.hidden = true;
+  });
+})();

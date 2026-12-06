@@ -744,6 +744,19 @@ func (p *Profile) HasEvents() bool {
 	return p.Events != nil && (len(p.Events.Button) > 0 || len(p.Events.FoodLevel) > 0 || len(p.Events.WaterLevel) > 0)
 }
 
+// HasMappings сообщает, даёт ли профиль Алисе хотя бы одно умение: включение, режимы,
+// числовые параметры, переключатели, цвет, свойства или события. Без сопоставлений
+// прибор для Алисы пуст: им нельзя ничего управление.
+func (p *Profile) HasMappings() bool {
+	if p == nil {
+		return false
+	}
+	if p.OnOff != "" && p.OnOff != "none" {
+		return true
+	}
+	return len(p.Modes) > 0 || len(p.Ranges) > 0 || len(p.Toggles) > 0 || p.Color != nil || len(p.Properties) > 0 || p.HasEvents()
+}
+
 // checkTile проверяет показания на плитке.
 func checkTile(items []TileItem) error {
 	if len(items) > MaxTile {

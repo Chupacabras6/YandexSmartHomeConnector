@@ -1351,7 +1351,7 @@ devices:
 
 ## 12. Разработка
 
-Шлюз написан на Go 1.26. Проверка перед изменением, её же при отправке в
+Шлюз написан на Go 1.27. Проверка перед изменением, её же при отправке в
 `main` и `develop` и в запросах на слияние запускает GitHub Actions
 (`.github/workflows/go.yml`). GitHub Actions также ищет раз в неделю и при
 каждом запуске известные уязвимости командой `govulncheck`:
@@ -1361,6 +1361,7 @@ gofmt -l .
 go vet ./...
 go test ./... -race
 go mod verify
+go mod tidy -diff
 ```
 
 1. Тесты работают без настоящих приборов и облаков: поддельные облака
@@ -1381,9 +1382,21 @@ go mod verify
    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o hcgateway ./cmd/hcgateway
    ```
 
+4. `cmd/hcprobe` - отладочный проб протокола прибора Home Connect:
+   открывает WebSocket `/homeconnect` в режиме `plain`, `aes` или `tls`,
+   отвечает на `/ei/initialValues` как приложение и шлёт сообщения из
+   стандартного ввода (`ДЕЙСТВИЕ ресурс [версия] [json]`), печатая
+   входящие. Нужна, чтобы проверить pairing вживую с машины в сети
+   прибора:
+
+   ```bash
+   go run ./cmd/hcprobe -host 192.168.0.1 -mode plain -hub CN-PRODUCTION
+   ```
+
 | Каталог | Что в нём |
 |---|---|
 | `cmd/hcgateway` | команды `serve`, `fetch-keys`, `web-user` и `unban` |
+| `cmd/hcprobe` | отладочный проб протокола Home Connect в домашней сети |
 | `internal/` | пакеты шлюза: настройки, Яндекс, веб-интерфейс, профили, источники приборов, метрики |
 | `grafana/hcgateway.json` | дашборд Grafana |
 | `config.sample.yaml` | пример настроек с пояснениями |

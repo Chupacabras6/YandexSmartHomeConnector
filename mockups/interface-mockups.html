@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HomeConnect - макеты улучшений интерфейса</title>
+<style>
+:root{color-scheme:light;--bg:#f4f5f7;--surface:#fff;--surface-2:#eef0f3;--fg:#1c1d21;--muted:#6b6f7a;--line:#e1e4ea;--accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--ok-fg:#fff;--ok-bg:#dcfce7;--note:#b45309;--note-bg:#fef3c7;--err:#b91c1c;--err-bg:#fee2e2;--shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.08);--radius:14px}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1115;--surface:#171a21;--surface-2:#222632;--fg:#e8eaf0;--muted:#9aa0ad;--line:#2b303c;--accent:#60a5fa;--accent-fg:#0b1220;--ok:#4ade80;--ok-fg:#052e16;--ok-bg:#132c1d;--note:#fbbf24;--note-bg:#33280c;--err:#f87171;--err-bg:#3a1517;--shadow:0 1px 2px rgba(0,0,0,.5)}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1115;--surface:#171a21;--surface-2:#222632;--fg:#e8eaf0;--muted:#9aa0ad;--line:#2b303c;--accent:#60a5fa;--accent-fg:#0b1220;--ok:#4ade80;--ok-fg:#052e16;--ok-bg:#132c1d;--note:#fbbf24;--note-bg:#33280c;--err:#f87171;--err-bg:#3a1517;--shadow:0 1px 2px rgba(0,0,0,.5)}
+*{box-sizing:border-box}
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg);margin:0}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1180px;margin:0 auto;padding:20px}
+h1{font-size:26px;margin:6px 0 14px}h2{font-size:19px;margin:0 0 10px}h3{font-size:16px;margin:0 0 8px}
+section.field{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin:16px 0;background:var(--surface);box-shadow:var(--shadow)}
+section.field.draft{border-color:var(--note)}
+section.field.draft>h2::after{content:" · черновик";color:var(--note);font-size:80%;font-weight:normal}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;font-size:13px;color:var(--muted)}
+.wrap{overflow-x:auto}
+input,select,button,.button{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--fg)}
+button,.button{cursor:pointer;font-weight:500;display:inline-flex;align-items:center;gap:6px}
+button:hover,.button:hover{background:var(--surface-2)}
+button.primary,.button.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+button.primary:hover{filter:brightness(1.1)}
+button.ghost{background:transparent;border-color:var(--line);color:var(--muted)}
+button.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.muted{color:var(--muted)}
+.tech{color:var(--muted);font-size:85%;word-break:break-all}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:500;background:var(--surface-2);color:var(--fg)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)}
+.chip.warn{background:var(--note-bg);color:var(--note)}
+.chip.err{background:var(--err-bg);color:var(--err)}
+.chip.new{background:var(--accent);color:var(--accent-fg)}
+.hint{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.fit{display:block;color:var(--note);font-size:13px;margin-top:2px}
+code{font-size:90%;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+label{display:block;margin:10px 0}
+fieldset{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:10px 14px}
+legend{padding:0 6px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin:14px 0 4px;padding:4px;background:var(--surface-2);border-radius:12px;width:fit-content}
+.tabs a{padding:7px 14px;border-radius:9px;color:var(--fg);font-weight:500}
+.tabs a.on{background:var(--surface);color:var(--accent);box-shadow:var(--shadow)}
+.search-bar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.search-bar input{flex:1;min-width:200px}
+.search-bar select{min-width:140px}
+.row-actions{display:flex;gap:4px;flex-wrap:wrap}
+.row-actions button{padding:4px 8px;font-size:12px}
+.draft-bar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;margin:0 0 12px;background:var(--note-bg);color:var(--note);flex-wrap:wrap}
+.draft-bar .count{font-weight:700}
+.suggest-card{border:1px solid var(--accent);border-radius:12px;padding:14px;margin:12px 0;background:color-mix(in srgb,var(--accent) 4%,var(--surface))}
+.suggest-card h3{color:var(--accent);margin:0 0 8px}
+.suggest-card .item{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.suggest-card .item:last-child{border:none}
+.suggest-card .item .from{flex:1}
+.suggest-card .item .to{flex:1;color:var(--ok);font-weight:500}
+.copy-bar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.copy-bar select{min-width:200px}
+.test-result{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:13px;margin-left:8px}
+.test-result.ok{background:var(--ok-bg);color:var(--ok)}
+.test-result.err{background:var(--err-bg);color:var(--err)}
+.test-result.pending{background:var(--surface-2);color:var(--muted)}
+.mock-note{border:2px dashed var(--accent);border-radius:12px;padding:12px 16px;margin:20px 0;background:color-mix(in srgb,var(--accent) 3%,var(--bg));color:var(--accent);font-weight:500}
+.mock-note small{display:block;color:var(--muted);font-weight:normal;margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Макеты улучшений веб-интерфейса</h1>
+<p class="muted">Демонстрация предложенных изменений. Все данные - пример для посудомоечной машины Bosch.</p>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 1: Автосопоставление «Предложить сопоставления»
+  <small>Кнопка на вкладке «Сопоставления» - шлюз анализирует описание прибора и предлагает готовый профиль. Пользователь только проверяет и правит.</small>
+</div>
+
+<section class="field">
+  <h2>Сопоставления</h2>
+  <div class="row-actions" style="margin-bottom:12px">
+    <button class="primary">✦ Предложить сопоставления</button>
+    <button class="ghost">Вернуть встроенное</button>
+  </div>
+  <p class="muted">Нажмите «Предложить сопоставления» - шлюз проанализирует описание прибора и заполнит редактор черновиком.</p>
+</section>
+
+<section class="field draft">
+  <h2>Режимы</h2>
+  <p class="muted">Черновик от 6 декабря 13:45. Не сохранён.</p>
+  <div class="suggest-card">
+    <h3>✦ Шлюз предложил на основе описания прибора</h3>
+    <div class="item">
+      <span class="from"><code>BSH.Common.Option.StartInRelative</code> <span class="muted">число, 0-24 ч</span></span>
+      <span class="chip new">→ range «Отсрочка старта»</span>
+    </div>
+    <div class="item">
+      <span class="from"><code>Dishcare.Dishwasher.Option.IntensiveHalf</code> <span class="muted">флаг</span></span>
+      <span class="chip new">→ toggle «Полубак»</span>
+    </div>
+    <div class="item">
+      <span class="from"><code>Dishcare.Dishwasher.Option.EcoFive</code> <span class="muted">флаг</span></span>
+      <span class="chip new">→ toggle «Эко 50°»</span>
+    </div>
+    <div class="item">
+      <span class="from"><code>Dishcare.Dishwasher.Status.OperationState</code> <span class="muted">Run / Pause / End</span></span>
+      <span class="chip new">→ on_off «program»</span>
+    </div>
+    <div class="item">
+      <span class="from"><code>Dishcare.Dishwasher.Program.Eco50</code> <span class="muted">перечисление программ</span></span>
+      <span class="chip new">→ mode «Программа» из programs</span>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px">
+      <button class="primary">Принять всё</button>
+      <button>Править выборочно...</button>
+      <button class="ghost">Отклонить</button>
+    </div>
+  </div>
+
+  <table>
+    <tr><th>Значение прибора</th><th>Режим Алисы</th><th></th></tr>
+    <tr>
+      <td><code>Eco50</code> <span class="chip ok">сейчас</span></td>
+      <td><select><option selected>Эко</option><option>Интенсив</option><option>Авто</option><option>-</option></select></td>
+      <td><button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button></td>
+    </tr>
+    <tr>
+      <td><code>Intensive65</code></td>
+      <td><select><option>Интенсив</option><option selected>Эко</option><option>Авто</option><option>-</option></select></td>
+      <td><button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button></td>
+    </tr>
+    <tr>
+      <td><code>Auto45_65</code></td>
+      <td><select><option>Авто</option><option selected>Эко</option><option>Интенсив</option><option>-</option></select></td>
+      <td><button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button></td>
+    </tr>
+  </table>
+  <div style="margin-top:12px;display:flex;gap:8px">
+    <button class="primary">Сохранить раздел</button>
+    <button class="ghost">Вернуть встроенное</button>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 2: Черновик правок вместо постатейного сохранения
+  <small>Все изменения копятся в черновике. Кнопка «Показать предпросмотр» - diff по Алисе. «Сохранить всё» - применяет одним действием.</small>
+</div>
+
+<div class="draft-bar">
+  <span class="count">3 несохранённых раздела:</span>
+  Режимы (2 изменения), Числа (1 новое), Переключатели (1 изменён)
+  <span style="margin-left:auto;display:flex;gap:8px">
+    <button class="primary">Сохранить всё</button>
+    <button>Предпросмотр</button>
+    <button class="ghost">Отменить все правки</button>
+  </span>
+</div>
+
+<section class="field draft">
+  <h2>Числа</h2>
+  <table>
+    <tr><th>Число Алисы</th><th>Параметр прибора</th><th>Единица</th><th>От</th><th>До</th><th>Шаг</th><th></th></tr>
+    <tr>
+      <td><select><option selected>Температура</option><option>Отсрочка старта</option></select></td>
+      <td><code>Cooking.Oven.Option.SetpointTemperature</code> <span class="chip ok">из описания</span></td>
+      <td><select><option selected>°C</option><option>°F</option></select></td>
+      <td><input value="40" size="5"></td>
+      <td><input value="250" size="5"></td>
+      <td><input value="1" size="4"></td>
+      <td></td>
+    </tr>
+    <tr style="background:var(--note-bg)">
+      <td><select><option>Отсрочка старта</option><option selected>Температура</option></select></td>
+      <td><input value="BSH.Common.Option.StartInRelative" list="" size="30"> <span class="chip new">новое</span></td>
+      <td><select><option selected>сек</option><option>мин</option></select></td>
+      <td><input value="0" size="5"></td>
+      <td><input value="86400" size="5"></td>
+      <td><input value="3600" size="4"></td>
+      <td><label><input type="checkbox" checked> удалить</label></td>
+    </tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 3: Копирование сопоставлений между приборами
+  <small>Кнопки «Скопировать с прибора» и «Перенести в профиль типа» - на вкладке «Сопоставления».</small>
+</div>
+
+<section class="field">
+  <h2>Сводка сопоставлений</h2>
+  <div class="copy-bar">
+    <label style="margin:0;display:flex;gap:8px;align-items:center">
+      <span class="muted">Скопировать сопоставления с:</span>
+      <select>
+        <option>Выберите прибор...</option>
+        <option>Посудомойка 2 (Bosch SMV43)</option>
+        <option>Посудомойка 3 (Siemens SN658)</option>
+      </select>
+    </label>
+    <button>Копировать</button>
+    <span class="muted" style="margin-left:12px">или</span>
+    <button>Перенести в профиль типа «Dishwasher»</button>
+  </div>
+  <p class="hint">При копировании идентификатор прибора не меняется, сценарии Алисы продолжают работать. Проверяется совместимость типа.</p>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 4: Упрощённый раздел «Режимы» - одна таблица, источник определяется по ключу
+  <small>Вместо двух источников (programs / option+values) - одна таблица «Значение прибора -> Режим Алисы». Запасные поля скрыты в «дополнительно».</small>
+</div>
+
+<section class="field">
+  <h2>Режимы</h2>
+  <p class="muted">Сопоставьте значения прибора с режимами Алисы. Шлюз сам определит, из какой таблицы брать значения.</p>
+  <table>
+    <tr><th>Значение прибора</th><th>Режим Алисы</th><th></th></tr>
+    <tr>
+      <td><input value="Eco50" list="dl-programs" size="30"> <span class="chip ok">сейчас</span> <span class="hint">Dishcare.Dishwasher.Program.Eco50</span></td>
+      <td><select><option selected>Эко</option><option>Интенсив</option><option>Авто</option><option>-</option></select></td>
+      <td><button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button></td>
+    </tr>
+    <tr>
+      <td><input value="Intensive65" list="dl-programs" size="30"></td>
+      <td><select><option selected>Интенсив</option><option>Эко</option><option>Авто</option><option>-</option></select></td>
+      <td><button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button></td>
+    </tr>
+    <tr>
+      <td><input value="Auto45_65" list="dl-programs" size="30"></td>
+      <td><select><option selected>Авто</option><option>Эко</option><option>Интенсив</option><option>-</option></select></td>
+      <td><button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button></td>
+    </tr>
+    <tr>
+      <td><input value="" list="dl-programs" size="30" placeholder="другое значение"> <span class="chip new">новое</span></td>
+      <td><select><option>-</option><option selected>Полубак</option></select></td>
+      <td><label><input type="checkbox"> удалить</label></td>
+    </tr>
+  </table>
+  <details style="margin-top:10px">
+    <summary class="muted" style="cursor:pointer">Дополнительно: запасные настройки и совпадающие значения</summary>
+    <div style="padding:10px 0">
+      <label>Запасная настройка <input value="Dishcare.Dishwasher.Option.EcoFive" size="40"> <span class="hint">если у прибора нет перечислимых программ</span></label>
+      <label>Также значения <input value="EcoFive, EcoSilence" size="50"> <span class="hint">значения прибора, которые дают тот же режим</span></label>
+    </div>
+  </details>
+  <div style="margin-top:12px;display:flex;gap:8px">
+    <button class="primary">Сохранить раздел</button>
+    <button class="ghost">Вернуть встроенное</button>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 5: Поиск и фильтр в сводке сопоставлений
+  <small>Поле поиска по ключу и имени Алисы, фильтр по разделу. Работает по уже отрендеренной таблице.</small>
+</div>
+
+<section class="field">
+  <h2>Сводка сопоставлений</h2>
+  <div class="search-bar">
+    <input type="search" placeholder="Поиск по ключу или умению Алисы..." value="температ" style="flex:2">
+    <select>
+      <option>Все разделы</option>
+      <option selected>Свойства</option>
+      <option>Режимы</option>
+      <option>Числа</option>
+      <option>Переключатели</option>
+      <option>События</option>
+    </select>
+    <span class="muted">Найдено: 2 из 14</span>
+  </div>
+  <table>
+    <tr><th>Функция прибора</th><th>Сейчас</th><th>Пересчёт</th><th>Умение Алисы</th><th>Алиса видит</th><th></th></tr>
+    <tr>
+      <td><code title="Cooking.Oven.Option.SetpointTemperature">Уставка температуры</code></td>
+      <td>200 °C</td>
+      <td>-</td>
+      <td>Температура</td>
+      <td>200 °C</td>
+      <td><a href="#properties">Изменить</a></td>
+    </tr>
+    <tr>
+      <td><code title="Cooking.Oven.Status.SetpointTemperatureReached">Достигнута температура</code></td>
+      <td>true</td>
+      <td>-</td>
+      <td>Состояние: temperature_achieved</td>
+      <td>true</td>
+      <td><a href="#properties">Изменить</a></td>
+    </tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 6: Переход из сводки прямо в строку редактора
+  <small>Кнопка «Изменить» ведёт не на раздел целиком, а на конкретную строку с фокусом. Механизм ?map= уже есть.</small>
+</div>
+
+<section class="field">
+  <h2>Сводка сопоставлений</h2>
+  <table>
+    <tr><th>Функция прибора</th><th>Сейчас</th><th>Пересчёт</th><th>Умение Алисы</th><th>Алиса видит</th><th></th></tr>
+    <tr style="background:var(--note-bg)">
+      <td><code title="BSH.Common.Option.StartInRelative">Отсрочка старта</code> <span class="chip warn">не сопоставлено</span></td>
+      <td>3600</td>
+      <td>÷ 3600</td>
+      <td>Число: delay</td>
+      <td>1 ч</td>
+      <td><a href="#ranges?map=BSH.Common.Option.StartInRelative">Изменить →</a></td>
+    </tr>
+    <tr>
+      <td><code title="Dishcare.Dishwasher.Option.IntensiveHalf">Полубак</code> <span class="chip warn">не сопоставлено</span></td>
+      <td>true</td>
+      <td>-</td>
+      <td>Переключатель: halfLoad</td>
+      <td>включён</td>
+      <td><a href="#toggles?map=Dishcare.Dishwasher.Option.IntensiveHalf">Изменить →</a></td>
+    </tr>
+    <tr>
+      <td><code title="Dishcare.Dishwasher.Program.Eco50">Программа: Эко 50</code></td>
+      <td><span class="chip ok">идёт</span></td>
+      <td>таблица: 5 программ</td>
+      <td>Режим: program</td>
+      <td>Эко</td>
+      <td><a href="#modes?focus=0">Изменить →</a></td>
+    </tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 7: Проверка не только режимов - кнопка «Проверить» у чисел и переключателей
+  <small>Отправляет команду и показывает результат рядом в сводке. Настройка проверяется без голоса.</small>
+</div>
+
+<section class="field">
+  <h2>Числа</h2>
+  <table>
+    <tr><th>Число Алисы</th><th>Параметр прибора</th><th>Единица</th><th>От</th><th>До</th><th>Шаг</th><th>Проверка</th></tr>
+    <tr>
+      <td><select><option selected>Температура</option></select></td>
+      <td><code>Cooking.Oven.Option.SetpointTemperature</code></td>
+      <td><select><option selected>°C</option></select></td>
+      <td><input value="40" size="5"></td>
+      <td><input value="250" size="5"></td>
+      <td><input value="1" size="4"></td>
+      <td>
+        <div style="display:flex;gap:4px;align-items:center">
+          <input value="180" size="5" placeholder="значение">
+          <button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button>
+        </div>
+        <span class="test-result ok">✓ Алиса видит: 180 °C</span>
+      </td>
+    </tr>
+    <tr>
+      <td><select><option>Отсрочка старта</option></select></td>
+      <td><code>BSH.Common.Option.StartInRelative</code></td>
+      <td><select><option selected>сек</option></select></td>
+      <td><input value="0" size="5"></td>
+      <td><input value="86400" size="5"></td>
+      <td><input value="3600" size="4"></td>
+      <td>
+        <div style="display:flex;gap:4px;align-items:center">
+          <input value="7200" size="5" placeholder="значение">
+          <button class="ghost" style="padding:4px 8px;font-size:12px">Проверить</button>
+        </div>
+        <span class="test-result err">✗ Ошибка: REMOTE_CONTROL_DISABLED</span>
+      </td>
+    </tr>
+  </table>
+</section>
+
+<section class="field">
+  <h2>Переключатели</h2>
+  <table>
+    <tr><th>Переключатель Алисы</th><th>Настройка прибора</th><th>Включено</th><th>Выключено</th><th>Проверка</th></tr>
+    <tr>
+      <td><select><option selected>Полубак</option></select></td>
+      <td><code>Dishcare.Dishwasher.Option.IntensiveHalf</code></td>
+      <td><input value="true" size="8"></td>
+      <td><input value="false" size="8"></td>
+      <td>
+        <div style="display:flex;gap:4px;align-items:center">
+          <button class="ghost" style="padding:4px 8px;font-size:12px">Проверить вкл</button>
+          <button class="ghost" style="padding:4px 8px;font-size:12px">Выкл</button>
+        </div>
+        <span class="test-result ok">✓ вкл -> true, Алиса видит: включён</span>
+      </td>
+    </tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 8: Значения по умолчанию из описания прибора
+  <small>Ranges уже берут min/max из описания. Развить на toggles (on/off по умолчанию) и события кнопки (предлагать известные коды).</small>
+</div>
+
+<section class="field">
+  <h2>Переключатели</h2>
+  <p class="muted">Шлюз подставил значения «включено» и «выключено» из описания прибора. Пустые поля - true и false по умолчанию.</p>
+  <table>
+    <tr><th>Переключатель Алисы</th><th>Настройка прибора</th><th>Включено</th><th>Выключено</th><th></th></tr>
+    <tr>
+      <td><select><option selected>Полубак</option></select></td>
+      <td><code>Dishcare.Dishwasher.Option.IntensiveHalf</code> <span class="chip ok">из описания</span></td>
+      <td><input value="true" size="8" placeholder="true"> <span class="hint">тип: bool, шлюз подставил</span></td>
+      <td><input value="false" size="8" placeholder="false"> <span class="hint">тип: bool, шлюз подставил</span></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td><select><option>Без звука</option></select></td>
+      <td><code>BSH.Common.Option.AudioMute</code> <span class="chip ok">из описания</span></td>
+      <td><input value="true" size="8" placeholder="true"></td>
+      <td><input value="false" size="8" placeholder="false"></td>
+      <td></td>
+    </tr>
+  </table>
+</section>
+
+<section class="field">
+  <h2>События кнопки</h2>
+  <p class="muted">Шлюз предложил коды событий из описания прибора. Выберите, какое нажатие им соответствует.</p>
+  <table>
+    <tr><th>Событие прибора</th><th>Нажатие кнопки Алисы</th><th>Подсказка</th></tr>
+    <tr>
+      <td><select><option selected>RemoteControlUpdateEvent.ProgramProgress</option><option>Другое...</option></select> <span class="chip ok">из описания</span></td>
+      <td><select><option selected>click</option><option>double_click</option><option>long_press</option></select></td>
+      <td class="muted">ход программы - одинарное нажатие</td>
+    </tr>
+    <tr>
+      <td><select><option>RemoteControlUpdateEvent.ErrorSignals</option><option selected>Другое...</option></select></td>
+      <td><select><option>click</option><option selected>long_press</option><option>double_click</option></select></td>
+      <td class="muted">ошибка - удержание</td>
+    </tr>
+    <tr>
+      <td><input value="" size="40" list="dl-events" placeholder="другое событие"> <span class="chip new">новое</span></td>
+      <td><select><option selected>click</option><option>double_click</option><option>long_press</option></select></td>
+      <td></td>
+    </tr>
+  </table>
+  <datalist id="dl-events">
+    <option value="RemoteControlUpdateEvent.ProgramProgress">Ход программы</option>
+    <option value="RemoteControlUpdateEvent.ErrorSignals">Ошибки</option>
+    <option value="BSH.Common.Status.DoorStatevent">Дверца</option>
+  </datalist>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 9: Быстрые команды на плитке прибора (всплывающая панель)
+  <small>При нажатии на плитку - не только питание, но и частые команды: режим, температура. Тот же путь POST /devices/{id}/command.</small>
+</div>
+
+<section class="field">
+  <h2>Плитка прибора с всплывающей панелью</h2>
+  <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start">
+    <!-- Плитка -->
+    <div style="position:relative;width:280px">
+      <div style="border:1px solid var(--line);border-radius:var(--radius);padding:14px;background:var(--surface);box-shadow:var(--shadow)">
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
+          <div style="width:44px;height:44px;padding:10px;border-radius:12px;background:var(--ok-bg);color:var(--ok);display:flex;align-items:center;justify-content:center;font-size:20px">🍽</div>
+          <div>
+            <strong>Посудомойка</strong>
+            <div style="margin-top:4px"><span class="chip ok">идёт</span> <span class="muted" style="font-size:12px">Эко 50°, осталось 1:25</span></div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <button style="background:var(--ok-bg);color:var(--ok);border-color:transparent;font-size:13px;padding:5px 12px">⏸ Пауза</button>
+          <button style="background:var(--err-bg);color:var(--err);border-color:transparent;font-size:13px;padding:5px 12px">Выкл</button>
+        </div>
+      </div>
+      <!-- Всплывающая панель -->
+      <div style="position:absolute;top:100%;left:0;right:0;margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface);box-shadow:0 4px 12px rgba(0,0,0,.15);z-index:10">
+        <p class="muted" style="margin:0 0 8px;font-size:13px">Быстрые команды</p>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="margin:0;display:flex;gap:6px;align-items:center;font-size:13px">
+            <span style="min-width:80px">Режим:</span>
+            <select style="flex:1;font-size:13px;padding:4px 8px"><option selected>Эко</option><option>Интенсив</option><option>Авто</option></select>
+          </label>
+          <label style="margin:0;display:flex;gap:6px;align-items:center;font-size:13px">
+            <span style="min-width:80px">Темп.:</span>
+            <input type="number" value="50" style="width:60px;font-size:13px;padding:4px 8px"> °C
+          </label>
+          <label style="margin:0;display:flex;gap:6px;align-items:center;font-size:13px">
+            <span style="min-width:80px">Отсрочка:</span>
+            <input type="number" value="0" style="width:60px;font-size:13px;padding:4px 8px"> ч
+          </label>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:6px">
+          <button class="primary" style="flex:1;font-size:13px;padding:6px">Применить</button>
+          <button class="ghost" style="font-size:13px;padding:6px">✕</button>
+        </div>
+      </div>
+    </div>
+    <div style="flex:1;min-width:200px">
+      <p class="muted">Панель открывается по долгому нажатию или по кнопке «⋯» на плитке. Команды идут тем же путём <code>POST /devices/{id}/command</code>, что и у Алисы. При ошибке - причина под панелью.</p>
+      <p class="muted">На мобильном - bottom sheet вместо всплывающей панели.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<div class="mock-note">
+  Улучшение 10: Предупреждение «сопоставления не настроены» на плитке
+  <small>После добавления прибора из облака, если профиль пустой - плитка показывает предупреждение и ссылку на вкладку «Сопоставления».</small>
+</div>
+
+<section class="field">
+  <h2>Плитки приборов - состояние «не настроен»</h2>
+  <div style="display:flex;gap:14px;flex-wrap:wrap">
+    <div style="width:260px;border:1px solid var(--note);border-radius:var(--radius);padding:14px;background:color-mix(in srgb,var(--note) 4%,var(--surface))">
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
+        <div style="width:44px;height:44px;padding:10px;border-radius:12px;background:var(--note-bg);color:var(--note);display:flex;align-items:center;justify-content:center;font-size:20px">🔥</div>
+        <div>
+          <strong>Духовка</strong>
+          <div style="margin-top:4px"><span class="chip warn">требует настройки</span></div>
+        </div>
+      </div>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">Прибор добавлен, но сопоставления не настроены. Алиса его не видит.</p>
+      <a href="/devices/oven#tab-map" class="button" style="font-size:13px;padding:6px 12px;width:100%;justify-content:center">Настроить сопоставления</a>
+    </div>
+    <div style="width:260px;border:1px solid var(--line);border-radius:var(--radius);padding:14px;background:var(--surface)">
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
+        <div style="width:44px;height:44px;padding:10px;border-radius:12px;background:var(--ok-bg);color:var(--ok);display:flex;align-items:center;justify-content:center;font-size:20px">🍽</div>
+        <div>
+          <strong>Посудомойка</strong>
+          <div style="margin-top:4px"><span class="chip ok">идёт</span></div>
+        </div>
+      </div>
+      <p class="muted" style="font-size:13px;margin:0">Обычная плитка - всё настроено.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

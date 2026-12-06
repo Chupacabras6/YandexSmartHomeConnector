@@ -18,7 +18,7 @@ import (
 // mapRow - строка сводки. Key и Now - функция прибора и её значение сейчас, Label - имя
 // функции коротко, Program - вместо функции программы прибора; Convert - пересчёт словами,
 // пусто - без пересчёта; Alice и Value - умение Алисы и что Алиса видит сейчас; Section -
-// раздел редактора для «Изменить».
+// раздел редактора для «Изменить»; Index - порядок строки в разделе для точечного перехода.
 type mapRow struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
@@ -30,6 +30,7 @@ type mapRow struct {
 	Alice   string `json:"alice"`
 	Value   string `json:"value"`
 	Section string `json:"section"`
+	Index   int    `json:"index"`
 }
 
 // mapRows - сводка сопоставлений прибора по действующему профилю p, в порядке разделов
@@ -37,12 +38,16 @@ type mapRow struct {
 func mapRows(p *profile.Profile, st *appliance.State, dev alice.Device) []mapRow {
 	seen := aliceValues(dev)
 	var out []mapRow
+	// Счётчики строк в разделах для точечного перехода из сводки в редактор.
+	sectionIndex := make(map[string]int)
 	add := func(key, convert, kind, instance, section string) {
 		if key == "" {
 			return
 		}
+		idx := sectionIndex[section]
+		sectionIndex[section]++
 		r := mapRow{Key: key, Label: short(key), Convert: convert, Alice: itemLabel(kind, instance), Value: seen[kind+"/"+instance],
-			Section: section}
+			Section: section, Index: idx}
 		if v, ok := profile.StatusValue(st.Values, key); ok {
 			r.Now = shortValue(v)
 		}
@@ -66,8 +71,10 @@ func mapRows(p *profile.Profile, st *appliance.State, dev alice.Device) []mapRow
 			add(m.Option, "таблица: "+count(len(m.Values), "значение", "значения", "значений"), alice.CapMode, m.Instance, "modes")
 			continue
 		}
+		idx := sectionIndex["modes"]
+		sectionIndex["modes"]++
 		r := mapRow{Program: true, Now: "не идёт", Convert: "таблица: " + count(len(m.Programs), "программа", "программы", "программ"),
-			Alice: itemLabel(alice.CapMode, m.Instance), Value: seen[alice.CapMode+"/"+m.Instance], Section: "modes"}
+			Alice: itemLabel(alice.CapMode, m.Instance), Value: seen[alice.CapMode+"/"+m.Instance], Section: "modes", Index: idx}
 		if st.ActiveProgram != "" {
 			r.Now = programShort(st.ActiveProgram)
 		}
@@ -108,8 +115,10 @@ func mapRows(p *profile.Profile, st *appliance.State, dev alice.Device) []mapRow
 	if e := p.Events; e != nil {
 		for _, k := range slices.Sorted(maps.Keys(e.Button)) {
 			label, note := eventLabel(k)
+			idx := sectionIndex["events"]
+			sectionIndex["events"]++
 			out = append(out, mapRow{Key: k, Label: label, Note: note, Alice: itemLabel(alice.PropEvent, "button"),
-				Value: nameOr(eventValueNames, e.Button[k]), Section: "events"})
+				Value: nameOr(eventValueNames, e.Button[k]), Section: "events", Index: idx})
 		}
 		level := func(instance string, always, ifKnown []string) {
 			row := func(k string) {
@@ -118,7 +127,9 @@ func mapRows(p *profile.Profile, st *appliance.State, dev alice.Device) []mapRow
 					value = "пусто"
 				}
 				label, note := eventLabel(k)
-				out = append(out, mapRow{Key: k, Label: label, Note: note, Alice: itemLabel(alice.PropEvent, instance), Value: value, Section: "events"})
+				idx := sectionIndex["events"]
+				sectionIndex["events"]++
+				out = append(out, mapRow{Key: k, Label: label, Note: note, Alice: itemLabel(alice.PropEvent, instance), Value: value, Section: "events", Index: idx})
 			}
 			for _, k := range always {
 				row(k)

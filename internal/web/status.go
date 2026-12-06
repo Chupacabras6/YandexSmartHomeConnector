@@ -127,7 +127,8 @@ func ago(d time.Duration) string {
 // problemLabels - что требует внимания, в порядке полосы над комнатами.
 var problemLabels = []choice{{Value: "offline", Label: "без связи"}, {Value: "waiting", Label: "ждут данных облака"},
 	{Value: "tv", Label: "ждут разрешения телевизора"}, {Value: "pin", Label: "ждут подтверждения сертификата"},
-	{Value: "battery", Label: "разряжены"}, {Value: "service", Label: "требуют обслуживания"}, {Value: "food", Label: "нужно пополнить"}}
+	{Value: "battery", Label: "разряжены"}, {Value: "service", Label: "требуют обслуживания"}, {Value: "food", Label: "нужно пополнить"},
+	{Value: "nomap", Label: "сопоставления не настроены"}}
 
 // problem - что в приборе требует внимания: ключ из problemLabels и слова для метки прибора.
 // Телевизору без разрешения и кофемашине без подтверждённого сертификата шлюз не может
@@ -162,9 +163,12 @@ func (s *Server) problem(id string, d config.Device, st *status) (string, string
 		return "battery", "заряд " + formatValue(level) + " %"
 	}
 	alarm := ""
+	nomap := false
 	if hc, ok := s.gw.HomeConnect(id); ok {
 		desc := hc.Appliance.Describe()
-		alarm = alarmNotice(hcdevice.ActiveProfile(hc.Profile, &desc), hc.Appliance.State().Values)
+		p := hcdevice.ActiveProfile(hc.Profile, &desc)
+		alarm = alarmNotice(p, hc.Appliance.State().Values)
+		nomap = !p.HasMappings()
 	}
 	switch low := foodLow(dev); {
 	case alarm != "" && low:
@@ -173,6 +177,9 @@ func (s *Server) problem(id string, d config.Device, st *status) (string, string
 		return "service", alarm
 	case low:
 		return "food", "нужно пополнить"
+	}
+	if nomap {
+		return "nomap", "сопоставления не настроены"
 	}
 	return "", ""
 }

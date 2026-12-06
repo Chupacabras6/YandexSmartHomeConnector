@@ -376,9 +376,6 @@ func sameField(a, b *profile.Profile, field string) bool {
 // applyField - новое переопределение после правки поля field: значение из формы
 // или, при reset, унаследованное. Значение, равное унаследованному, не сохраняется.
 func applyField(t *editTarget, field string, patch *profile.Profile, reset bool) *profile.Profile {
-	if field == "modes" && !reset {
-		keepModeExtras(patch, profile.Merge(t.base(), t.override()))
-	}
 	if field == "ranges" && !reset {
 		keepRangeFallback(patch, profile.Merge(t.base(), t.override()))
 	}
@@ -392,29 +389,6 @@ func applyField(t *editTarget, field string, patch *profile.Profile, reset bool)
 		patch = nil
 	}
 	return setField(t.override(), field, patch)
-}
-
-// keepModeExtras переносит из текущего профиля fallback_option и also_values: формы для них нет, а без
-// них режим пропал бы у приборов, которые называют значения иначе.
-func keepModeExtras(patch, current *profile.Profile) {
-	for i := range patch.Modes {
-		m := &patch.Modes[i]
-		for _, old := range current.Modes {
-			if old.Instance != m.Instance || old.Option != m.Option || m.Option == "" {
-				continue
-			}
-			m.FallbackOption = old.FallbackOption
-			for k, v := range old.AlsoValues {
-				if _, taken := m.Values[k]; taken {
-					continue
-				}
-				if m.AlsoValues == nil {
-					m.AlsoValues = map[string]string{}
-				}
-				m.AlsoValues[k] = v
-			}
-		}
-	}
 }
 
 // keepRangeFallback переносит из текущего профиля fallback_option: формы для него нет, а без него умение
@@ -504,11 +478,30 @@ func parseField(field string, form url.Values) (*profile.Profile, error) {
 			}
 			mapping := map[string]string{}
 			for j := 0; form.Has(fk("m", i, "k", j)); j++ {
+				if form.Get(fk("m", i, "k", j, "delete")) != "" {
+					continue
+				}
 				if k, v := get(fk("m", i, "k", j)), get(fk("m", i, "v", j)); k != "" && v != "" {
 					mapping[k] = v
 				}
 			}
-			p.Modes = append(p.Modes, newMode(get(fk("m", i, "instance")), get(fk("m", i, "source")), mapping))
+			m := newMode(get(fk("m", i, "instance")), get(fk("m", i, "source")), mapping)
+			// Запасная настройка и другие значения бывают только у режима с настройкой.
+			if m.Option != "" {
+				m.FallbackOption = get(fk("m", i, "fallback"))
+				also := map[string]string{}
+				for _, pair := range strings.Split(get(fk("m", i, "also")), ",") {
+					if k, v, ok := strings.Cut(pair, "="); ok {
+						if k, v = strings.TrimSpace(k), strings.TrimSpace(v); k != "" && v != "" {
+							also[k] = v
+						}
+					}
+				}
+				if len(also) > 0 {
+					m.AlsoValues = also
+				}
+			}
+			p.Modes = append(p.Modes, m)
 		}
 		if instance := get("m.new.instance"); instance != "" {
 			p.Modes = append(p.Modes, newMode(instance, get("m.new.source"), map[string]string{}))
@@ -752,6 +745,9 @@ type modeView struct {
 	Source      string
 	SourceLabel string
 	Rows        []row
+	// Fallback и Also - запасная настройка и другие значения режима для формы.
+	// Also - пары «значение=режим» через запятую.
+	Fallback, Also string
 }
 
 // rangeView - число Алисы. Hint - подсказка к параметру прибора, Warn - предупреждение.
@@ -1012,7 +1008,13 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 
 	modeValues := func(cur string) []choice { return named(profile.ModeValues, cur, "-", modeValueNames) }
 	for i, m := range eff.Modes {
-		mv := modeView{Index: i, Instance: m.Instance, Instances: named(profile.ModeInstances, m.Instance, "", modeInstanceNames)}
+		mv := modeView{Index: i, Instance: m.Instance, Instances: named(profile.ModeInstances, m.Instance, "", modeInstanceNames),
+			Fallback: m.FallbackOption}
+		var also []string
+		for _, k := range slices.Sorted(maps.Keys(m.AlsoValues)) {
+			also = append(also, k+"="+m.AlsoValues[k])
+		}
+		mv.Also = strings.Join(also, ", ")
 		var keys, known []string
 		mapping := m.Values
 		current := ""

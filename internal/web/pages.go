@@ -714,6 +714,12 @@ type deviceView struct {
 	Preview  *previewView
 	Commands []commandView
 	Editor   *editorView
+	// CopyFrom - другие приборы того же типа с собственными сопоставлениями: откуда можно
+	// скопировать; TypeName - тип прибора по-русски; CanMoveToType - у прибора есть
+	// собственные сопоставления, которые можно перенести в профиль типа.
+	CopyFrom      []choice
+	TypeName      string
+	CanMoveToType bool
 	// Tab - вкладка, которую страница открывает без адреса раздела: с ошибкой формы или
 	// предпросмотром; Focus - раздел, к которому она прокручивается.
 	Tab, Focus string
@@ -821,6 +827,9 @@ func (s *Server) renderDevice(w http.ResponseWriter, sess *session, status int, 
 		active := hcdevice.ActiveProfile(hc.Profile, &desc)
 		v.Unmapped = unmapped(&st, active, &desc)
 		v.Mappings = mapRows(active, &st, hc)
+		v.TypeName = typeName(haType)
+		v.CanMoveToType = dc.Profile != nil
+		v.CopyFrom = s.copySources(cfg, id, haType)
 		info := hc.Info()
 		v.NoCapabilities = len(info) == 0
 		v.Preview = previewOf(d.previewInfo, info, d.preview)
@@ -1380,6 +1389,146 @@ func (s *Server) saveDeviceProfile(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 	s.done(w, r, sess, "/devices/"+id+"#"+field, "Сохранено. Алиса узнает об изменении после обновления списка устройств.")
+}
+
+// copyProfile копирует собственные сопоставления другого прибора того же типа в профиль
+// этого прибора. Идентификатор прибора не меняется, сценарии Алисы продолжают работать.
+func (s *Server) copyProfile(w http.ResponseWriter, r *http.Request, sess *session) {
+	id := r.PathValue("id")
+	from := strings.TrimSpace(r.PostForm.Get("from"))
+	hc, ok := s.gw.HomeConnect(id)
+	if !ok {
+		s.notFound(w, sess)
+		return
+	}
+	src, ok := s.gw.HomeConnect(from)
+	if from == "" || from == id || !ok || src.Appliance.Describe().Type != hc.Appliance.Describe().Type {
+		s.notFound(w, sess)
+		return
+	}
+	cfg, _ := s.file.Current()
+	name := cfg.Devices[from].Name
+	err := s.change(r.PostForm.Get("version"), "devices."+id+".profile", func(c *config.Config) error {
+		d, ok := c.Devices[id]
+		if !ok {
+			return invalid("Прибора %s нет в настройках", id)
+		}
+		o, ok := c.Devices[from]
+		if !ok || o.Profile == nil {
+			return invalid("У прибора %s нет собственных сопоставлений", name)
+		}
+		d.Profile = profile.Merge(nil, o.Profile)
+		c.Devices[id] = d
+		return nil
+	})
+	if err != nil {
+		s.failed(w, r, sess, "/devices/"+id+"#copy", s.explain("devices."+id, err))
+		return
+	}
+	s.done(w, r, sess, "/devices/"+id+"#copy", fmt.Sprintf("Сопоставления скопированы с прибора %s.", name))
+}
+
+// moveToTypeProfile переносит собственные сопоставления прибора в профиль его типа: их
+// наследуют все приборы типа, а этот прибор продолжает видеть те же сопоставления.
+func (s *Server) moveToTypeProfile(w http.ResponseWriter, r *http.Request, sess *session) {
+	id := r.PathValue("id")
+	hc, ok := s.gw.HomeConnect(id)
+	if !ok {
+		s.notFound(w, sess)
+		return
+	}
+	haType := hc.Appliance.Describe().Type
+	err := s.change(r.PostForm.Get("version"), "profiles."+haType, func(c *config.Config) error {
+		d, ok := c.Devices[id]
+		if !ok {
+			return invalid("Прибора %s нет в настройках", id)
+		}
+		if d.Profile == nil {
+			return invalid("У прибора нет собственных сопоставлений")
+		}
+		if c.Profiles == nil {
+			c.Profiles = map[string]*profile.Profile{}
+		}
+		c.Profiles[haType] = profile.Merge(c.Profiles[haType], d.Profile)
+		d.Profile = nil
+		c.Devices[id] = d
+		return nil
+	})
+	if err != nil {
+		s.failed(w, r, sess, "/devices/"+id+"#copy", s.explain("profiles."+haType, err))
+		return
+	}
+	s.done(w, r, sess, "/devices/"+id+"#copy", fmt.Sprintf("Сопоставления перенесены в профиль типа %s.", typeName(haType)))
+}
+
+// saveProfileBulk сохраняет несколько разделов профиля прибора одним действием «Сохранить всё».
+// Разделы сохраняются последовательно: ошибка одного не отменяет ранее сохранённые.
+func (s *Server) saveProfileBulk(w http.ResponseWriter, r *http.Request, sess *session) {
+	id := r.PathValue("id")
+	hc, ok := s.gw.HomeConnect(id)
+	if !ok {
+		s.notFound(w, sess)
+		return
+	}
+	var sections []string
+	seen := map[string]bool{}
+	for _, name := range strings.Split(r.PostForm.Get("sections"), ",") {
+		if name = strings.TrimSpace(name); name != "" && knownField(name) && !seen[name] {
+			seen[name] = true
+			sections = append(sections, name)
+		}
+	}
+	to := "/devices/" + id + "#tab-map"
+	if len(sections) == 0 {
+		s.done(w, r, sess, to, "Сохранено. Алиса узнает об изменении после обновления списка устройств.")
+		return
+	}
+	// Одна проверка длины полей: parseField иначе приписал бы её каждой секции.
+	for _, vs := range r.PostForm {
+		for _, v := range vs {
+			if len(v) > maxValue {
+				s.failed(w, r, sess, to, s.explain("devices."+id, invalid("значение длиннее %d байт", maxValue)))
+				return
+			}
+		}
+	}
+	haType := hc.Appliance.Describe().Type
+	var failed []string
+	for _, section := range sections {
+		patch, err := parseField(section, r.PostForm)
+		if err == nil {
+			// Свежая версия перед каждым разделом: каждый s.change её инкрементит.
+			_, version := s.file.Current()
+			err = s.change(version, "devices."+id+".profile."+section, func(c *config.Config) error {
+				d, ok := c.Devices[id]
+				if !ok {
+					return invalid("Прибора %s нет в настройках", id)
+				}
+				t := &editTarget{builtin: profile.BuiltinProfile(haType), forType: c.Profiles[haType], forDevice: d.Profile, device: true}
+				d.Profile = applyField(t, section, patch, false)
+				c.Devices[id] = d
+				return nil
+			})
+		}
+		if err != nil {
+			failed = append(failed, fieldTitle(section)+": "+s.explain("devices."+id, err))
+		}
+	}
+	if len(failed) == 0 {
+		s.done(w, r, sess, to, "Сохранено. Алиса узнает об изменении после обновления списка устройств.")
+		return
+	}
+	s.failed(w, r, sess, to, strings.Join(failed, "; "))
+}
+
+// fieldTitle - русское заголовок раздела по имени поля профиля.
+func fieldTitle(name string) string {
+	for _, f := range profileFields {
+		if f.name == name {
+			return f.title
+		}
+	}
+	return name
 }
 
 // Профили типов.
@@ -2155,4 +2304,152 @@ func propsSource(source string) bool {
 // propsType - тип прибора без программ: LG, SmartThings или телевизор в домашней сети.
 func propsType(haType string) bool {
 	return profile.LGType(haType) || profile.SmartThingsType(haType) || haType == profile.LGTVType || haType == profile.SamsungTVType
+}
+
+// suggestItem - одно предложение сопоставления: имя из описания прибора,instance и раздел редактора.
+type suggestItem struct {
+	Name     string `json:"name"`
+	Instance string `json:"instance"`
+	Section  string `json:"section"`
+}
+
+// builtinEntry - запись встроенного профиля для сопоставления: ключ, instance, раздел.
+type builtinEntry struct {
+	Key      string
+	Instance string
+	Section  string
+}
+
+// buildBuiltinCorpus - все ключи из всех встроенных профилей с их разделами и instance.
+// Для программ ключ - полное имя программы; для переключателей и свойств - Setting/Status;
+// для событий - ключ Button; для on_off - само значение OnOff.
+func buildBuiltinCorpus() []builtinEntry {
+	var out []builtinEntry
+	for _, haType := range profile.BuiltinTypes() {
+		p := profile.BuiltinProfile(haType)
+		if p == nil {
+			continue
+		}
+		// Программы режимов.
+		for _, m := range p.Modes {
+			for k := range m.Programs {
+				out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes"})
+			}
+			// Значения перечислений режимов (Option + Values).
+			if m.Option != "" {
+				out = append(out, builtinEntry{Key: m.Option, Instance: m.Instance, Section: "modes"})
+				for k := range m.Values {
+					out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes"})
+				}
+			}
+		}
+		// Переключатели.
+		for _, t := range p.Toggles {
+			if t.Setting != "" {
+				out = append(out, builtinEntry{Key: t.Setting, Instance: t.Instance, Section: "toggles"})
+			}
+		}
+		// Свойства.
+		for _, pr := range p.Properties {
+			if pr.Status != "" {
+				out = append(out, builtinEntry{Key: pr.Status, Instance: pr.Instance, Section: "properties"})
+			}
+		}
+		// События.
+		if p.Events != nil {
+			for k := range p.Events.Button {
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+			}
+			for _, k := range p.Events.FoodLevel {
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+			}
+			for _, k := range p.Events.WaterLevel {
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+			}
+			for _, k := range p.Events.WaterLevelIfKnown {
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+			}
+			for _, k := range p.Events.Empty {
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+			}
+		}
+		// OnOff: если это питание, предложить как on_off.
+		if p.OnOff == "power" {
+			out = append(out, builtinEntry{Key: appliance.SettingPowerState, Instance: "", Section: "on_off"})
+		}
+	}
+	return out
+}
+
+// lastSegment - последний сегмент имени после точки, для сопоставления по ключевому слову.
+func lastSegment(name string) string {
+	i := strings.LastIndex(name, ".")
+	if i < 0 {
+		return name
+	}
+	return name[i+1:]
+}
+
+// suggestProfile предлагает сопоставления из описания прибора по встроенным профилям.
+// Два уровня: точное совпадение полного имени, затем уникальное ключевое слово.
+func (s *Server) suggestProfile(w http.ResponseWriter, r *http.Request, sess *session) {
+	id := r.PathValue("id")
+	hc, ok := s.gw.HomeConnect(id)
+	if !ok {
+		plainError(w, "Прибор не найден", http.StatusNotFound)
+		return
+	}
+	desc := hc.Appliance.Describe()
+	corpus := buildBuiltinCorpus()
+
+	// Собрать все имена из описания прибора.
+	var names []string
+	names = append(names, desc.Programs...)
+	for k := range desc.Options {
+		names = append(names, k)
+	}
+	names = append(names, desc.Commands...)
+	names = append(names, desc.Events...)
+	names = append(names, desc.Reports...)
+
+	// Индекс корпуса: точное совпадение и ключевые слова.
+	exact := make(map[string][]builtinEntry)
+	keyword := make(map[string][]builtinEntry)
+	for _, e := range corpus {
+		exact[e.Key] = append(exact[e.Key], e)
+		kw := strings.ToLower(lastSegment(e.Key))
+		keyword[kw] = append(keyword[kw], e)
+	}
+
+	seen := make(map[string]bool)
+	var suggestions []suggestItem
+
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		// Уровень 1: точное совпадение.
+		if matches, ok := exact[name]; ok && len(matches) > 0 {
+			// Берём первое совпадение (один ключ может быть в нескольких профилях,
+			// но для одного прибора актуален только его тип; берём первый).
+			m := matches[0]
+			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section})
+			seen[name] = true
+			continue
+		}
+		// Уровень 2: ключевое слово (последний сегмент), только если uniquely maps to ONE builtin.
+		kw := strings.ToLower(lastSegment(name))
+		if matches, ok := keyword[kw]; ok && len(matches) == 1 {
+			m := matches[0]
+			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section})
+			seen[name] = true
+			continue
+		}
+		// Не uniquely mapped - пропускаем (не предлагаем).
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Suggestions []suggestItem `json:"suggestions"`
+	}{suggestions})
 }

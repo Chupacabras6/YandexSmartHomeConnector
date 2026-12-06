@@ -12,7 +12,7 @@
 <div class="tiles">
 {{range .Devices}}<article class="tile {{.Tone}}" id="d-{{.ID}}" data-problem="{{if .Problem}}1{{else}}0{{end}}"{{if and $p.Data.Problems (not .Problem)}} hidden{{end}}>
 <a class="tile-head tile-link" href="/devices/{{.ID}}"><svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"/></svg><span><span class="tile-name" translate="no">{{.Name}}</span><span class="tech">{{source .Source}}</span></span></a>
-<p class="state"><span class="chip {{.Tone}}">{{.State}}</span>{{with .Notice}}<span class="chip warn">{{.}}</span>{{end}}</p>
+<p class="state"><span class="chip {{.Tone}}">{{.State}}</span>{{if .Notice}}{{if eq .Problem "nomap"}}<a class="chip warn" href="/devices/{{.ID}}#tab-map" title="Открыть сопоставления">{{.Notice}}</a>{{else}}<span class="chip warn">{{.Notice}}</span>{{end}}{{end}}</p>
 <p class="vals"{{if not .Values}} hidden{{end}}>{{.Values}}</p>
 <div class="tile-foot"><form method="post" action="/devices/{{.ID}}/command"{{if .ConfirmPower}} data-confirm-power="{{.Name}}"{{end}}{{if not .Switch}} hidden{{end}}><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="type" value="devices.capabilities.on_off"><input type="hidden" name="instance" value="on"><input type="hidden" name="from" value="list"><button class="switch{{if .On}} on{{end}}" name="value" value="{{if .On}}false{{else}}true{{end}}" role="switch" aria-checked="{{.On}}"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span>{{if .On}}Выключить{{else}}Включить{{end}}</span></button></form>
 <a class="icon-link" href="/devices/{{.ID}}/info" title="Всё о приборе" aria-label="Всё о приборе"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></a></div>

@@ -447,7 +447,7 @@ func TestProfileBulk(t *testing.T) {
 
 	// «Сохранить всё»: два раздела одним запросом, оба сохраняются.
 	form := url.Values{
-		"sections": {"modes,toggles"},
+		"sections":     {"modes,toggles"},
 		"m.0.instance": {"program"}, "m.0.source": {"programs"},
 		"m.0.k.0": {"Cooking.Oven.Program.HeatingMode.HotAir"}, "m.0.v.0": {"baking"},
 		"t.0.instance": {"pause"},
@@ -497,7 +497,7 @@ func TestProfileBulk(t *testing.T) {
 	// Неизвестное умение в переключателях не мешает сохранить второй раздел.
 	f.get("/devices/oven")
 	if status, _, _ := f.post("/devices/oven/profile/bulk", url.Values{
-		"sections": {"toggles,default_program"},
+		"sections":     {"toggles,default_program"},
 		"t.0.instance": {"pause"}, "t.0.delete": {"1"},
 		"default_program": {"Cooking.Oven.Program.HeatingMode.PizzaSetting"},
 	}); status != http.StatusSeeOther {

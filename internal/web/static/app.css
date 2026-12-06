@@ -186,3 +186,85 @@ button,.button,input:not([type=checkbox]),select{min-height:44px}
 .device-head>.icon{width:44px;height:44px;padding:10px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* === Улучшения интерфейса === */
+
+/* Карточка предложений */
+.suggest-card{border:1px solid var(--accent);border-radius:12px;padding:14px;margin:12px 0;background:color-mix(in srgb,var(--accent) 4%,var(--surface))}
+.suggest-card h3{color:var(--accent);margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.suggest-card .item{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.suggest-card .item:last-child{border-bottom:none}
+.suggest-card .item .from{flex:1;min-width:200px}
+.suggest-card .item .to{flex:1;min-width:150px}
+.suggest-card .item input[type=checkbox]{margin-right:8px}
+
+/* Группы предложений */
+.suggest-group{margin:12px 0}
+.suggest-group>summary{cursor:pointer;font-weight:600;padding:8px 0;display:flex;align-items:center;gap:8px;list-style:none}
+.suggest-group>summary::-webkit-details-marker{display:none}
+.suggest-group>summary::before{content:"▶";font-size:10px;transition:transform 0.2s}
+.suggest-group[open]>summary::before{transform:rotate(90deg)}
+.suggest-group .count{background:var(--surface-2);padding:2px 8px;border-radius:999px;font-size:12px}
+
+/* Кнопка ghost (вторичная) */
+button.ghost,.button.ghost{background:transparent;border-color:var(--line);color:var(--muted)}
+button.ghost:hover,.button.ghost:hover{background:var(--surface-2);color:var(--fg)}
+
+/* Chip "новое" */
+.chip.new{background:var(--ok-bg);color:var(--ok)}
+.chip.new::before{background:var(--ok);box-shadow:none}
+
+/* Chip "из описания" */
+.chip.desc{background:var(--surface-2);color:var(--muted)}
+.chip.desc::before{background:var(--muted);box-shadow:none}
+
+/* Панель черновика */
+.draft-bar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;margin:0 0 12px;background:var(--note-bg);color:var(--note);flex-wrap:wrap}
+.draft-bar .count{font-weight:700}
+.draft-bar .actions{margin-left:auto;display:flex;gap:8px}
+
+/* Панель копирования */
+.copy-bar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.copy-bar select{min-width:200px}
+.copy-bar label{margin:0;display:flex;gap:8px;align-items:center}
+
+/* Панель поиска */
+.search-bar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.search-bar input[type=search]{flex:2;min-width:200px}
+.search-bar select{min-width:150px}
+.search-bar .result-count{color:var(--muted);font-size:13px}
+
+/* Результаты проверки */
+.test-result{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:13px;margin-left:8px}
+.test-result.ok{background:var(--ok-bg);color:var(--ok)}
+.test-result.err{background:var(--err-bg);color:var(--err)}
+.test-result.pending{background:var(--surface-2);color:var(--muted)}
+
+/* Предпросмотр эффекта */
+.effect-preview{display:flex;gap:12px;align-items:center;padding:10px;background:var(--surface-2);border-radius:8px;margin:8px 0;font-size:13px}
+.effect-preview .before{flex:1}
+.effect-preview .after{flex:1;color:var(--ok);font-weight:500}
+.effect-preview .arrow{color:var(--muted)}
+
+/* Валидация конфликтов */
+.conflict-warning{background:var(--note-bg);color:var(--note);padding:8px 12px;border-radius:8px;margin:8px 0;font-size:13px;display:flex;align-items:center;gap:8px}
+.conflict-warning::before{content:"⚠"}
+
+/* Всплывающая панель команд */
+.quick-panel{position:absolute;bottom:100%;left:0;right:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow);z-index:20;display:none}
+.tile:hover .quick-panel,.tile:focus-within .quick-panel{display:block}
+.quick-panel .actions{display:flex;gap:8px;flex-wrap:wrap}
+.quick-panel .actions button{padding:6px 10px;font-size:12px}
+
+/* Предупреждение на плитке */
+.tile-warning{background:var(--note-bg);color:var(--note);padding:8px 12px;border-radius:8px;margin-top:8px;font-size:12px}
+.tile-warning a{color:var(--note);text-decoration:underline}
+
+/* Адаптивность */
+@media (max-width:600px){
+  .suggest-card .item{flex-direction:column;align-items:flex-start}
+  .suggest-card .item .from,.suggest-card .item .to{width:100%}
+  .draft-bar,.copy-bar,.search-bar{flex-direction:column;align-items:stretch}
+  .draft-bar .actions{margin-left:0;margin-top:8px}
+  .effect-preview{flex-direction:column}
+}

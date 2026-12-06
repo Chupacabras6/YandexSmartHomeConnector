@@ -338,7 +338,13 @@ func (s *Server) authed(next handler) http.HandlerFunc {
 			if !parseForm(w, r) {
 				return
 			}
-			if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(sess.csrf)) != 1 {
+			// Токен может прийти из формы или из заголовка X-CSRF-Token: так JSON-запросы
+			// от скриптов проходят ту же проверку, что и формы.
+			token := r.PostForm.Get("csrf")
+			if token == "" {
+				token = r.Header.Get("X-CSRF-Token")
+			}
+			if subtle.ConstantTimeCompare([]byte(token), []byte(sess.csrf)) != 1 {
 				plainError(w, "Форма устарела, откройте страницу заново", http.StatusForbidden)
 				return
 			}

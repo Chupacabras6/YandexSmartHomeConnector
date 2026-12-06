@@ -2311,13 +2311,15 @@ type suggestItem struct {
 	Name     string `json:"name"`
 	Instance string `json:"instance"`
 	Section  string `json:"section"`
+	Type     string `json:"type"`
 }
 
-// builtinEntry - запись встроенного профиля для сопоставления: ключ, instance, раздел.
+// builtinEntry - запись встроенного профиля для сопоставления: ключ, instance, раздел, тип.
 type builtinEntry struct {
 	Key      string
 	Instance string
 	Section  string
+	Type     string
 }
 
 // buildBuiltinCorpus - все ключи из всех встроенных профилей с их разделами и instance.
@@ -2333,49 +2335,49 @@ func buildBuiltinCorpus() []builtinEntry {
 		// Программы режимов.
 		for _, m := range p.Modes {
 			for k := range m.Programs {
-				out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes"})
+				out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes", Type: "mode"})
 			}
 			// Значения перечислений режимов (Option + Values).
 			if m.Option != "" {
-				out = append(out, builtinEntry{Key: m.Option, Instance: m.Instance, Section: "modes"})
+				out = append(out, builtinEntry{Key: m.Option, Instance: m.Instance, Section: "modes", Type: "mode"})
 				for k := range m.Values {
-					out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes"})
+					out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes", Type: "mode"})
 				}
 			}
 		}
 		// Переключатели.
 		for _, t := range p.Toggles {
 			if t.Setting != "" {
-				out = append(out, builtinEntry{Key: t.Setting, Instance: t.Instance, Section: "toggles"})
+				out = append(out, builtinEntry{Key: t.Setting, Instance: t.Instance, Section: "toggles", Type: "toggle"})
 			}
 		}
 		// Свойства.
 		for _, pr := range p.Properties {
 			if pr.Status != "" {
-				out = append(out, builtinEntry{Key: pr.Status, Instance: pr.Instance, Section: "properties"})
+				out = append(out, builtinEntry{Key: pr.Status, Instance: pr.Instance, Section: "properties", Type: "property"})
 			}
 		}
 		// События.
 		if p.Events != nil {
 			for k := range p.Events.Button {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
 			}
 			for _, k := range p.Events.FoodLevel {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
 			}
 			for _, k := range p.Events.WaterLevel {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
 			}
 			for _, k := range p.Events.WaterLevelIfKnown {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
 			}
 			for _, k := range p.Events.Empty {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events"})
+				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
 			}
 		}
 		// OnOff: если это питание, предложить как on_off.
 		if p.OnOff == "power" {
-			out = append(out, builtinEntry{Key: appliance.SettingPowerState, Instance: "", Section: "on_off"})
+			out = append(out, builtinEntry{Key: appliance.SettingPowerState, Instance: "", Section: "on_off", Type: "on_off"})
 		}
 	}
 	return out
@@ -2433,7 +2435,7 @@ func (s *Server) suggestProfile(w http.ResponseWriter, r *http.Request, sess *se
 			// Берём первое совпадение (один ключ может быть в нескольких профилях,
 			// но для одного прибора актуален только его тип; берём первый).
 			m := matches[0]
-			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section})
+			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section, Type: m.Type})
 			seen[name] = true
 			continue
 		}
@@ -2441,7 +2443,7 @@ func (s *Server) suggestProfile(w http.ResponseWriter, r *http.Request, sess *se
 		kw := strings.ToLower(lastSegment(name))
 		if matches, ok := keyword[kw]; ok && len(matches) == 1 {
 			m := matches[0]
-			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section})
+			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section, Type: m.Type})
 			seen[name] = true
 			continue
 		}

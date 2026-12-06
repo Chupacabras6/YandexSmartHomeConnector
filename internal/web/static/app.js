@@ -1237,127 +1237,597 @@ if (window.EventSource) {
 }
 
 // Предложения сопоставлений профиля из данных прибора.
+// Предложения сопоставлений профиля из данных прибора.
 (function () {
   const btn = document.getElementById("suggest-btn");
   if (!btn) return;
   const card = document.getElementById("suggest");
-  const body = document.getElementById("suggest-body");
+  const groups = document.getElementById("suggest-groups");
   const empty = document.getElementById("suggest-empty");
   const acceptAll = document.getElementById("suggest-accept-all");
   const rejectAll = document.getElementById("suggest-reject-all");
+  const closeBtn = document.getElementById("suggest-close");
+  const conflicts = document.getElementById("suggest-conflicts");
+  const status = document.getElementById("suggest-status");
   const deviceID = location.pathname.split("/")[2];
 
+  // Названия разделов для группировки.
+  const sectionNames = {
+    modes: "Режимы",
+    toggles: "Переключатели",
+    properties: "Свойства",
+    events: "События",
+    on_off: "Включение/выключение",
+    ranges: "Числа"
+  };
+
+  let suggestions = [];
+
+  // Рендер карточки с группировкой по разделам.
+  function render() {
+    groups.innerHTML = "";
+    if (suggestions.length === 0) {
+      empty.hidden = false;
+      acceptAll.hidden = true;
+      rejectAll.hidden = true;
+      closeBtn.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    acceptAll.hidden = false;
+    rejectAll.hidden = false;
+    closeBtn.hidden = false;
+
+    // Группировка по разделам.
+    const bySection = {};
+    for (const s of suggestions) {
+      const sec = s.section || "other";
+      if (!bySection[sec]) bySection[sec] = [];
+      bySection[sec].push(s);
+    }
+
+    for (const [sec, items] of Object.entries(bySection)) {
+      const name = sectionNames[sec] || sec;
+      const details = document.createElement("details");
+      details.className = "suggest-group";
+      details.open = true;
+      
+      const summary = document.createElement("summary");
+      summary.innerHTML = '<span class="count">' + items.length + '</span> ' + name;
+      details.appendChild(summary);
+
+      for (const s of items) {
+        const item = document.createElement("div");
+        item.className = "item";
+        
+        // Чекбокс для выбора.
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = true;
+        checkbox.dataset.name = s.name;
+        checkbox.dataset.instance = s.instance || "";
+        checkbox.dataset.section = s.section || "";
+        checkbox.dataset.type = s.type || "";
+        item.appendChild(checkbox);
+
+        // "откуда" - имя прибора.
+        const from = document.createElement("span");
+        from.className = "from";
+        from.innerHTML = '<code>' + s.name + '</code>';
+        if (s.type) {
+          from.innerHTML += ' <span class="chip">' + s.type + '</span>';
+        }
+        item.appendChild(from);
+
+        // Стрелка.
+        const arrow = document.createElement("span");
+        arrow.textContent = "→";
+        arrow.style.color = "var(--muted)";
+        item.appendChild(arrow);
+
+        // "куда" - раздел и instance.
+        const to = document.createElement("span");
+        to.className = "to";
+        to.innerHTML = '<span class="chip ok">' + (sectionNames[s.section] || s.section) + '</span>';
+        if (s.instance) {
+          to.innerHTML += ' <span class="muted">' + s.instance + '</span>';
+        }
+        item.appendChild(to);
+
+        // Кнопки.
+        const actions = document.createElement("span");
+        actions.style.marginLeft = "auto";
+        actions.style.display = "flex";
+        actions.style.gap = "4px";
+
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button";
+        acceptBtn.className = "primary";
+        acceptBtn.textContent = "✓";
+        acceptBtn.title = "Принять";
+        acceptBtn.dataset.name = s.name;
+        acceptBtn.dataset.instance = s.instance || "";
+        acceptBtn.dataset.section = s.section || "";
+        actions.appendChild(acceptBtn);
+
+        const rejectBtn = document.createElement("button");
+        rejectBtn.type = "button";
+        rejectBtn.className = "ghost";
+        rejectBtn.textContent = "✗";
+        rejectBtn.title = "Отклонить";
+        actions.appendChild(rejectBtn);
+
+        item.appendChild(actions);
+        groups.appendChild(item);
+        
+        // Сохранить ссылку на элемент для предпросмотра.
+        s._element = item;
+
+        acceptBtn.addEventListener("click", () => acceptOne(s, item));
+        rejectBtn.addEventListener("click", () => rejectOne(s, item));
+      }
+    }
+  }
+
+  // Предпросмотр: показать «было → стало» для каждого предложения.
+  function showPreview(s) {
+    const editor = document.querySelector("#map-editor");
+    if (!editor) return;
+    
+    const section = editor.querySelector("section#" + s.section);
+    if (!section) return;
+    
+    // Найти текущее значение для этого предложения.
+    let oldValue = "-";
+    let newValue = s.instance || s.name;
+    
+    // В зависимости от типа предложения, найти текущее значение.
+    if (s.section === "modes") {
+      const fieldsets = section.querySelectorAll("fieldset");
+      for (const fs of fieldsets) {
+        const select = fs.querySelector("select[name^='m.'][name$='.instance']");
+        if (select && select.value === s.instance) {
+          // Найти строку с этим именем.
+          const rows = fs.querySelectorAll("tr");
+          for (const row of rows) {
+            const kInput = row.querySelector("input[name*='.k.']");
+            if (kInput && kInput.value === s.name) {
+              const vSelect = row.querySelector("select[name*='.v.']");
+              if (vSelect) oldValue = vSelect.value;
+              break;
+            }
+          }
+          break;
+        }
+      }
+    } else if (s.section === "toggles") {
+      const rows = section.querySelectorAll("tr");
+      for (const row of rows) {
+        const instanceSelect = row.querySelector("select[name*='.instance']");
+        const settingInput = row.querySelector("input[name*='.setting']");
+        if (instanceSelect && instanceSelect.value === s.instance && settingInput && settingInput.value === s.name) {
+          oldValue = "уже настроен";
+          break;
+        }
+      }
+    } else if (s.section === "properties") {
+      const rows = section.querySelectorAll("tr");
+      for (const row of rows) {
+        const kindSelect = row.querySelector("select[name*='.kind']");
+        const statusInput = row.querySelector("input[name*='.status']");
+        if (statusInput && statusInput.value === s.name) {
+          oldValue = kindSelect ? kindSelect.value : "-";
+          break;
+        }
+      }
+    }
+    
+    // Показать предпросмотр в карточке.
+    const preview = document.createElement("div");
+    preview.className = "preview";
+    preview.innerHTML = '<strong>Предпросмотр:</strong> ' + s.name + ' → ' + newValue + ' (было: ' + oldValue + ')';
+    
+    // Вставить после элемента.
+    const item = s._element;
+    if (item) {
+      const existing = item.querySelector(".preview");
+      if (existing) existing.remove();
+      item.appendChild(preview);
+    }
+  }
+
+  // Валидация конфликтов перед принятием.
+  function validateConflicts(toAccept) {
+    const conflicts = [];
+    const editor = document.querySelector("#map-editor");
+    if (!editor) return conflicts;
+    
+    for (const s of toAccept) {
+      const section = editor.querySelector("section#" + s.section);
+      if (!section) continue;
+      
+      // Проверить, нет ли уже такого сопоставления.
+      if (s.section === "toggles" || s.section === "properties") {
+        const rows = section.querySelectorAll("tr");
+        for (const row of rows) {
+          const instanceSelect = row.querySelector("select[name*='.instance']");
+          const settingInput = row.querySelector("input[name*='.setting'], input[name*='.status']");
+          if (settingInput && settingInput.value === s.name) {
+            conflicts.push({
+              suggestion: s,
+              reason: "Сопоставление уже существует в разделе «" + (sectionNames[s.section] || s.section) + "»"
+            });
+            break;
+          }
+        }
+      }
+      
+      // Проверить, не конфликтует ли instance с другим предложением.
+      for (const other of toAccept) {
+        if (other === s) continue;
+        if (other.section === s.section && other.instance === s.instance && other.name !== s.name) {
+          // Разные имена с тем же instance - это может быть нормально для режимов.
+          if (s.section !== "modes") {
+            conflicts.push({
+              suggestion: s,
+              reason: "Конфликт: instance «" + s.instance + "» используется для другого сопоставления"
+            });
+          }
+        }
+      }
+    }
+    
+    return conflicts;
+  }
+
+  // Автопроверка после принятия: проверить, что всё применилось корректно.
+  function autoVerify(toAccept) {
+    const issues = [];
+    const editor = document.querySelector("#map-editor");
+    if (!editor) return issues;
+    
+    for (const s of toAccept) {
+      const section = editor.querySelector("section#" + s.section);
+      if (!section) {
+        issues.push("Раздел «" + s.section + "» не найден в редакторе");
+        continue;
+      }
+      
+      const form = section.querySelector("form");
+      if (!form) {
+        issues.push("Форма в разделе «" + s.section + "» не найдена");
+        continue;
+      }
+      
+      // Проверить, что поле установлено.
+      let found = false;
+      if (s.section === "on_off") {
+        const settingInput = form.querySelector("input[name='power_setting']");
+        if (settingInput && settingInput.value === s.name) found = true;
+      } else if (s.section === "modes") {
+        // Проверить, что есть строка с этим именем.
+        const rows = form.querySelectorAll("input[name*='.k.']");
+        for (const row of rows) {
+          if (row.value === s.name) {
+            found = true;
+            break;
+          }
+        }
+      } else {
+        // Для других разделов - проверить, что есть хотя бы одно поле с этим именем.
+        const inputs = form.querySelectorAll("input[name*='.setting'], input[name*='.status'], input[name*='.option']");
+        for (const input of inputs) {
+          if (input.value === s.name) {
+            found = true;
+            break;
+          }
+        }
+      }
+      
+      if (!found) {
+        issues.push("Не удалось применить «" + s.name + "» в раздел «" + (sectionNames[s.section] || s.section) + "»");
+      }
+    }
+    
+    return issues;
+  }
+
+  // Применить предложение к форме редактора (черновик).
+  function applyToForm(s, form) {
+    if (!form) return false;
+    
+    // Найти нужное поле в форме и установить значение.
+    // Для каждого типа предложения - своя логика.
+    if (s.section === "modes" && s.instance) {
+      // Режим: найти или создать fieldset с нужным instance.
+      const fieldsets = form.querySelectorAll("fieldset");
+      let targetFieldset = null;
+      for (const fs of fieldsets) {
+        const select = fs.querySelector("select[name^='m.'][name$='.instance']");
+        if (select && select.value === s.instance) {
+          targetFieldset = fs;
+          break;
+        }
+      }
+      if (!targetFieldset && fieldsets.length > 0) {
+        // Использовать первый fieldset, если точного совпадения нет.
+        targetFieldset = fieldsets[0];
+      }
+      if (targetFieldset) {
+        // Найти таблицу и добавить строку с mapping.
+        const table = targetFieldset.querySelector("table");
+        if (table) {
+          const rows = table.querySelectorAll("tr");
+          const lastRow = rows[rows.length - 1];
+          if (lastRow && lastRow.querySelector("input[name*='.k.']")) {
+            // Есть строка для нового значения - использовать её.
+            const kInput = lastRow.querySelector("input[name*='.k.']");
+            const vSelect = lastRow.querySelector("select[name*='.v.']");
+            if (kInput) kInput.value = s.name;
+            if (vSelect) vSelect.value = s.instance;
+            return true;
+          }
+        }
+      }
+    } else if (s.section === "toggles" && s.instance) {
+      // Переключатель: найти или создать строку.
+      const table = form.querySelector("table");
+      if (table) {
+        const rows = table.querySelectorAll("tr");
+        const lastRow = rows[rows.length - 1];
+        if (lastRow) {
+          const instanceSelect = lastRow.querySelector("select[name*='.instance']");
+          const settingInput = lastRow.querySelector("input[name*='.setting']");
+          if (instanceSelect) instanceSelect.value = s.instance;
+          if (settingInput) settingInput.value = s.name;
+          return true;
+        }
+      }
+    } else if (s.section === "properties" && s.instance) {
+      // Свойство: найти или создать строку.
+      const table = form.querySelector("table");
+      if (table) {
+        const rows = table.querySelectorAll("tr");
+        const lastRow = rows[rows.length - 1];
+        if (lastRow) {
+          const kindSelect = lastRow.querySelector("select[name*='.kind']");
+          const statusInput = lastRow.querySelector("input[name*='.status']");
+          if (kindSelect) {
+            // Формат: type/instance
+            kindSelect.value = s.type + "/" + s.instance;
+          }
+          if (statusInput) statusInput.value = s.name;
+          return true;
+        }
+      }
+    } else if (s.section === "events") {
+      // Событие: найти или создать строку.
+      const table = form.querySelector("table");
+      if (table) {
+        const rows = table.querySelectorAll("tr");
+        const lastRow = rows[rows.length - 1];
+        if (lastRow) {
+          const keyInput = lastRow.querySelector("input[name*='.setting']");
+          if (keyInput) keyInput.value = s.name;
+          return true;
+        }
+      }
+    } else if (s.section === "on_off") {
+      // OnOff: установить power_setting.
+      const settingInput = form.querySelector("input[name='power_setting']");
+      if (settingInput) {
+        settingInput.value = s.name;
+        return true;
+      }
+    } else if (s.section === "ranges" && s.instance) {
+      // Число: найти или создать строку.
+      const table = form.querySelector("table");
+      if (table) {
+        const rows = table.querySelectorAll("tr");
+        const lastRow = rows[rows.length - 1];
+        if (lastRow) {
+          const instanceSelect = lastRow.querySelector("select[name*='.instance']");
+          const optionInput = lastRow.querySelector("input[name*='.option']");
+          if (instanceSelect) instanceSelect.value = s.instance;
+          if (optionInput) optionInput.value = s.name;
+          return true;
+        }
+      }
+    }
+    
+    return false;
+  }
+
+  // Принять одно предложение: добавить в форму редактора (черновик).
+  function acceptOne(s, item) {
+    const editor = document.querySelector("#map-editor");
+    if (!editor) return;
+    
+    const section = editor.querySelector("section#" + s.section);
+    if (!section) return;
+    
+    const form = section.querySelector("form");
+    if (!form) return;
+    
+    // Валидация конфликтов перед принятием.
+    const conflictList = validateConflicts([s]);
+    if (conflictList.length > 0) {
+      // Показать конфликт и не принимать.
+      const conflictMsg = document.createElement("div");
+      conflictMsg.className = "conflict-warning";
+      conflictMsg.textContent = conflictList[0].reason;
+      item.appendChild(conflictMsg);
+      setTimeout(() => conflictMsg.remove(), 5000);
+      return;
+    }
+    
+    // Предпросмотр перед принятием.
+    showPreview(s);
+    
+    const applied = applyToForm(s, form);
+    if (applied) {
+      // Пометить форму как изменённую (черновик).
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      form.dispatchEvent(new Event("change", { bubbles: true }));
+      
+      // Автопроверка после принятия.
+      const issues = autoVerify([s]);
+      if (issues.length > 0) {
+        console.warn("Auto-verify issues:", issues);
+      }
+      
+      // Убрать предложение из списка.
+      suggestions = suggestions.filter(x => x !== s);
+      item.remove();
+      
+      // Обновить счётчик.
+      const count = item.parentElement.querySelector(".count");
+      if (count) {
+        const newCount = parseInt(count.textContent) - 1;
+        count.textContent = newCount;
+        if (newCount === 0) {
+          item.parentElement.remove();
+        }
+      }
+      
+      if (suggestions.length === 0) {
+        render();
+      }
+    }
+  }
+
+  // Отклонить одно предложение.
+  function rejectOne(s, item) {
+    suggestions = suggestions.filter(x => x !== s);
+    item.remove();
+    const count = item.parentElement.querySelector(".count");
+    if (count) {
+      const newCount = parseInt(count.textContent) - 1;
+      count.textContent = newCount;
+      if (newCount === 0) {
+        item.parentElement.remove();
+      }
+    }
+    if (suggestions.length === 0) {
+      render();
+    }
+  }
+
+  // Запрос предложений.
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     btn.textContent = "Загрузка…";
     try {
-      const resp = await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/suggest", {
+      const res = await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/suggest", {
         method: "POST",
-        headers: { Accept: "application/json" },
         credentials: "same-origin"
       });
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      const data = await resp.json();
-      const suggestions = data.suggestions || [];
-      body.innerHTML = "";
-      if (suggestions.length === 0) {
-        empty.hidden = false;
-        card.hidden = false;
-        acceptAll.hidden = true;
-        rejectAll.hidden = true;
-        return;
-      }
-      empty.hidden = true;
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      suggestions = data.suggestions || [];
+      render();
       card.hidden = false;
-      acceptAll.hidden = false;
-      rejectAll.hidden = false;
-      for (const s of suggestions) {
-        const row = document.createElement("tr");
-        const tdName = document.createElement("td");
-        tdName.textContent = s.name;
-        const tdSection = document.createElement("td");
-        tdSection.textContent = s.section;
-        const tdAction = document.createElement("td");
-        const acceptBtn = document.createElement("button");
-        acceptBtn.type = "button";
-        acceptBtn.className = "primary";
-        acceptBtn.textContent = "Принять";
-        acceptBtn.dataset.name = s.name;
-        acceptBtn.dataset.instance = s.instance || "";
-        acceptBtn.dataset.section = s.section || "";
-        const rejectBtn = document.createElement("button");
-        rejectBtn.type = "button";
-        rejectBtn.textContent = "Отклонить";
-        tdAction.appendChild(acceptBtn);
-        tdAction.appendChild(rejectBtn);
-        row.appendChild(tdName);
-        row.appendChild(tdSection);
-        row.appendChild(tdAction);
-        body.appendChild(row);
-      }
     } catch (e) {
       console.error("suggest failed:", e);
+      status.textContent = "Ошибка загрузки предложений";
+      status.style.color = "red";
     } finally {
       btn.disabled = false;
-      btn.textContent = "Предложить сопоставления";
+      btn.textContent = "✦ Предложить сопоставления";
     }
   });
 
-  // Принять/отклонить одну строку.
-  body.addEventListener("click", async (e) => {
-    const btn = e.target;
-    if (btn.tagName !== "BUTTON") return;
-    const row = btn.closest("tr");
-    if (!row) return;
-    const name = btn.dataset.name;
-    const instance = btn.dataset.instance;
-    const section = btn.dataset.section;
-    if (btn.textContent === "Принять") {
-      // Отправить принятие на сервер.
-      try {
-        await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/bulk", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ accepts: [{ name, instance, section }] })
-        });
-      } catch (e) { console.error("accept failed:", e); }
+  // Принять всё (отмеченные галочкой).
+  acceptAll.addEventListener("click", () => {
+    const editor = document.querySelector("#map-editor");
+    if (!editor) return;
+    
+    const checkboxes = groups.querySelectorAll("input[type=checkbox]:checked");
+    const toAccept = [];
+    for (const cb of checkboxes) {
+      toAccept.push({
+        name: cb.dataset.name,
+        instance: cb.dataset.instance,
+        section: cb.dataset.section,
+        type: cb.dataset.type
+      });
     }
-    row.remove();
-    if (body.children.length === 0) {
-      empty.hidden = false;
-      acceptAll.hidden = true;
-      rejectAll.hidden = true;
+    
+    if (toAccept.length === 0) return;
+    
+    // Валидация конфликтов перед принятием.
+    const conflictList = validateConflicts(toAccept);
+    if (conflictList.length > 0) {
+      // Показать первый конфликт и не принимать.
+      conflicts.hidden = false;
+      conflicts.textContent = "Обнаружены конфликты: " + conflictList[0].reason;
+      setTimeout(() => { conflicts.hidden = true; }, 5000);
+      return;
     }
-  });
-
-  // Принять всё.
-  acceptAll.addEventListener("click", async () => {
-    const buttons = body.querySelectorAll("button.primary");
-    for (const btn of buttons) {
-      const name = btn.dataset.name;
-      const instance = btn.dataset.instance;
-      const section = btn.dataset.section;
-      try {
-        await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/bulk", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ accepts: [{ name, instance, section }] })
-        });
-      } catch (e) { console.error("accept-all failed:", e); }
+    
+    // Применить каждое предложение к форме.
+    for (const s of toAccept) {
+      const section = editor.querySelector("section#" + s.section);
+      if (!section) continue;
+      const form = section.querySelector("form");
+      if (!form) continue;
+      applyToForm(s, form);
+      // Пометить как изменённое.
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      form.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    body.innerHTML = "";
-    empty.hidden = false;
-    acceptAll.hidden = true;
-    rejectAll.hidden = true;
+    
+    // Автопроверка после принятия.
+    const issues = autoVerify(toAccept);
+    if (issues.length > 0) {
+      console.warn("Auto-verify issues:", issues);
+      // Показать предупреждение, но не блокировать принятие.
+      conflicts.hidden = false;
+      conflicts.textContent = "Принято с предупреждениями: " + issues.join("; ");
+      setTimeout(() => { conflicts.hidden = true; }, 5000);
+    }
+    
+    // Убрать принятые из списка.
+    suggestions = suggestions.filter(s => !toAccept.some(a => a.name === s.name && a.section === s.section));
+    render();
   });
 
   // Отклонить всё.
   rejectAll.addEventListener("click", () => {
-    body.innerHTML = "";
-    empty.hidden = false;
-    acceptAll.hidden = true;
-    rejectAll.hidden = true;
+    suggestions = [];
+    render();
+  });
+
+  // Копировать предложения в буфер обмена.
+  const copyBtn = document.getElementById("suggest-copy");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", () => {
+      if (suggestions.length === 0) {
+        alert("Нет предложений для копирования");
+        return;
+      }
+      
+      // Форматировать предложения как текст.
+      const text = suggestions.map(s => {
+        let line = s.name;
+        if (s.instance) line += " → " + s.instance;
+        if (s.section) line += " [" + (sectionNames[s.section] || s.section) + "]";
+        return line;
+      }).join("\n");
+      
+      // Скопировать в буфер обмена.
+      navigator.clipboard.writeText(text).then(() => {
+        alert("Предложения скопированы в буфер обмена (" + suggestions.length + " шт.)");
+      }).catch(err => {
+        console.error("Copy failed:", err);
+        alert("Не удалось скопировать предложения");
+      });
+    });
+  }
+
+  // Закрыть карточку.
+  closeBtn.addEventListener("click", () => {
+    card.hidden = true;
+    suggestions = [];
   });
 })();

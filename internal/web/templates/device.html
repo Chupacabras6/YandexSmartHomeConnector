@@ -175,16 +175,19 @@
 </table></div>{{end}}
 <details><summary>JSON для Яндекса</summary><pre><code>{{.JSON}}</code></pre></details></section>{{end}}
 {{/* Предложения сопоставлений из описания прибора по встроенным профилям. */}}
+{{/* Предложения сопоставлений из описания прибора по встроенным профилям. */}}
 <section class="field suggest-card" id="suggest" hidden>
-<h2>Предложить сопоставления</h2>
+<h3>✦ Шлюз предложил на основе описания прибора</h3>
 <p class="muted">Шлюз предложил пары имён прибора и значений профиля. Примите или отклоните каждую.</p>
-<div class="wrap"><table><thead><tr><th>Имя прибора</th><th>Раздел</th><th></th></tr></thead>
-<tbody id="suggest-body"></tbody></table></div>
+<div id="suggest-groups"></div>
 <p id="suggest-empty" class="muted" hidden>Предложений нет.</p>
+<div class="conflict-warning" id="suggest-conflicts" hidden></div>
 <p><button type="button" class="primary" id="suggest-accept-all" hidden>Принять всё</button>
-<button type="button" id="suggest-reject-all" hidden>Отклонить всё</button></p>
+<button type="button" id="suggest-reject-all" hidden>Отклонить всё</button>
+<button type="button" class="ghost" id="suggest-copy" hidden>Копировать</button>
+<button type="button" class="ghost" id="suggest-close" hidden>Закрыть</button></p>
 </section>
-<button type="button" class="primary" id="suggest-btn">Предложить сопоставления</button>
+<p><button type="button" class="primary" id="suggest-btn">✦ Предложить сопоставления</button></p>
 
 {{with .Editor}}
 <div class="draft-bar" id="map-draft" data-bulk-action="/devices/{{$p.Data.ID}}/profile/bulk" hidden>

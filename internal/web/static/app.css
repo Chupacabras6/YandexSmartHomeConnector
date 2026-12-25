@@ -244,6 +244,12 @@ table.cards tbody[data-mode]{margin:10px 0 4px}
 table.cards tr.mode-head{border:none;background:transparent;padding:0;margin:10px 0 4px}
 table.cards tr.mode-head>th{display:block;text-align:left;border:none;padding:6px 8px;background:var(--surface-2);border-radius:10px;color:var(--fg);font-size:13px;font-weight:500}
 table.cards td[data-label]::before{content:attr(data-label) ": ";color:var(--muted)}
+#map-editor fieldset{min-width:0}
+#map-editor label,#map-editor legend{max-width:100%}
+#map-editor label.inline{display:flex;flex-wrap:wrap;margin-left:0}
+#map-editor .hint,#map-editor .fit,#map-editor td,#map-editor th{overflow-wrap:anywhere}
+#map-editor .wrap > table:not(.cards){table-layout:fixed}
+#map-editor .wrap > table:not(.cards) input:not([type=checkbox]),#map-editor .wrap > table:not(.cards) select{width:100%;min-width:0}
 section.field,details.field{padding:12px 14px}
 button,.button,input:not([type=checkbox]),select{min-height:44px}
 .map-copy{min-height:44px;padding:8px 10px;font-size:13px}

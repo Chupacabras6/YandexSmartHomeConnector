@@ -38,6 +38,7 @@ type Cloud struct {
 	appliances map[string]*Appliance
 	account    []hcapi.HomeAppliance
 	connected  bool
+	bg         sync.WaitGroup
 }
 
 // New создаёт облако. dir - каталог для описаний приборов, data_dir/homeconnect.
@@ -75,7 +76,7 @@ func (c *Cloud) Appliance(haID string) *Appliance {
 		}
 	}
 	if c.connected {
-		go a.load(context.Background())
+		c.background(func() { a.load(context.Background()) })
 	}
 	return a
 }
@@ -130,6 +131,19 @@ func (c *Cloud) LoggedIn() {
 	case c.wake <- struct{}{}:
 	default:
 	}
+}
+
+// background запускает фоновую загрузку под учётом, чтобы её можно было дождаться.
+func (c *Cloud) background(fn func()) {
+	c.bg.Add(1)
+	go func() {
+		defer c.bg.Done()
+		fn()
+	}()
+}
+
+func (c *Cloud) waitBackground() {
+	c.bg.Wait()
 }
 
 // Run держит поток событий и переподключается после обрыва, пока ctx не отменён.
@@ -194,7 +208,7 @@ func (c *Cloud) setConnected(up bool) {
 func (c *Cloud) onConnected(ctx context.Context) {
 	c.setConnected(true)
 	c.log.Info("поток событий Home Connect подключён")
-	go func() {
+	c.background(func() {
 		if err := c.RefreshAccount(ctx); err != nil {
 			c.log.Warn("список приборов Home Connect не загружен", "err", err)
 			return
@@ -214,7 +228,7 @@ func (c *Cloud) onConnected(ctx context.Context) {
 		for _, a := range loaded {
 			a.describe(ctx)
 		}
-	}()
+	})
 }
 
 // handle применяет событие потока к прибору.
@@ -223,11 +237,11 @@ func (c *Cloud) handle(ev hcapi.Event) {
 	case hcapi.EventKeepAlive:
 		return
 	case hcapi.EventPaired, hcapi.EventDepaired:
-		go func() {
+		c.background(func() {
 			if err := c.RefreshAccount(context.Background()); err != nil {
 				c.log.Warn("список приборов Home Connect не загружен", "err", err)
 			}
-		}()
+		})
 	}
 	c.mu.Lock()
 	a := c.appliances[ev.HaID]
@@ -237,7 +251,7 @@ func (c *Cloud) handle(ev hcapi.Event) {
 	}
 	switch ev.Type {
 	case hcapi.EventConnected:
-		go a.load(context.Background())
+		c.background(func() { a.load(context.Background()) })
 	case hcapi.EventDisconnected, hcapi.EventDepaired:
 		a.setOnline(false)
 	case hcapi.EventStatus, hcapi.EventEvent, hcapi.EventNotify:

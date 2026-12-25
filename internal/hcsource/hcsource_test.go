@@ -621,8 +621,16 @@ func TestSettingLimitsDoNotBlockStart(t *testing.T) {
 	c := newCloud(t, fake, t.TempDir())
 	fridge, machine := c.Appliance(fridgeID), c.Appliance(coffeeID)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go c.Run(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		c.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+		c.waitBackground()
+	})
 	eventually(t, "оба прибора на связи", func() bool { return fridge.State().Online && machine.State().Online })
 	if o := fridge.Describe().Options[fridgeSetpoint]; o.Max != 0 {
 		t.Fatalf("пределы до ответа облака: %+v", o)

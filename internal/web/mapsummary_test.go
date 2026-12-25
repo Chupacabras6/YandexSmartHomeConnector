@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"net/http"
 	"net/url"
 	"slices"
@@ -21,6 +22,103 @@ func TestCount(t *testing.T) {
 	}
 }
 
+// Пустой раздел «Не сопоставлено» объясняет, что несопоставленных значений нет, и ведёт
+// в редактор.
+func TestUnmappedEmptyState(t *testing.T) {
+	f := newFixture(t, demoConfig)
+	var buf bytes.Buffer
+	data := &deviceView{Editor: &editorView{}}
+	if err := f.ui.pages["device"].ExecuteTemplate(&buf, "content", &page{Title: "Прибор", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	body := buf.String()
+	for _, want := range []string{`<section class="field" id="unmapped">`,
+		`Значений, которые остались без сопоставления, сейчас нет. Они появятся здесь, когда прибор их пришлёт.`,
+		`<a class="button" href="#map-editor">Открыть редактор</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("пустое «Не сопоставлено»: нет %s", want)
+		}
+	}
+}
+
+// Строки сводки несут точное поле редактора для перехода «Изменить», вид и instance
+// умения для поиска, а также заголовок и число строк раздела.
+func TestMapRowTargets(t *testing.T) {
+	p := &profile.Profile{
+		OnOff: "none",
+		Power: &profile.Power{Setting: "key.set", On: "on", Off: "off", State: "key.state", Idle: []string{"idle"}, Allowed: "key.allowed"},
+		Modes: []profile.Mode{
+			{Instance: "program", Programs: map[string]string{"prog.a": "soup"}},
+			{Instance: "oven_mode", Option: "key.opt", Values: map[string]string{"a": "b"}},
+		},
+		Ranges:     []profile.Range{{Instance: "temperature", Option: "key.range"}},
+		Toggles:    []profile.Toggle{{Instance: "light", Setting: "key.toggle"}},
+		Color:      &profile.Color{Setting: "color.set", Hue: "color.hue", Saturation: "color.sat", Temperature: "color.temp"},
+		Properties: []profile.Property{{Type: "float", Instance: "remaining", Status: "key.stat"}},
+		Events: &profile.Events{Button: map[string]string{"ev.btn": "single"}, FoodLevel: []string{"ev.food"},
+			WaterLevelIfKnown: []string{"ev.water"}},
+	}
+	st := &appliance.State{Values: map[string]any{"key.toggle": true, "ev.water": "present"}}
+	rows := mapRows(p, st, fakeDevice{})
+	type want struct{ target, kind, instance string }
+	byKey := map[string]mapRow{}
+	var program mapRow
+	for _, r := range rows {
+		if r.Program {
+			program = r
+		} else {
+			byKey[r.Key] = r
+		}
+	}
+	wants := map[string]want{
+		"key.set":     {"controls:power_setting power_on power_off on_off", alice.CapOnOff, "on"},
+		"key.state":   {"controls:power_state power_idle on_off", alice.CapOnOff, "on"},
+		"key.allowed": {"controls:power_allowed on_off", alice.CapOnOff, "on"},
+		"key.opt":     {"m:1", alice.CapMode, "oven_mode"},
+		"key.range":   {"r:0", alice.CapRange, "temperature"},
+		"key.toggle":  {"t:0", alice.CapToggle, "light"},
+		"color.set":   {"controls:color_setting", alice.CapColor, "hsv"},
+		"color.hue":   {"controls:color_hue color_hue_max", alice.CapColor, "hsv"},
+		"color.sat":   {"controls:color_saturation", alice.CapColor, "hsv"},
+		"color.temp":  {"controls:color_temperature color_min_k color_max_k", alice.CapColor, "temperature_k"},
+		"key.stat":    {"p:0", alice.PropFloat, "remaining"},
+		"ev.btn":      {"event:ev.btn", alice.PropEvent, "button"},
+		"ev.food":     {"food:ev.food", alice.PropEvent, "food_level"},
+		"ev.water":    {"water:ev.water", alice.PropEvent, "water_level"},
+	}
+	for key, w := range wants {
+		r, ok := byKey[key]
+		if !ok {
+			t.Errorf("в сводке нет строки %q", key)
+			continue
+		}
+		if r.Target != w.target || r.Kind != w.kind || r.Instance != w.instance {
+			t.Errorf("строка %q: target=%q kind=%q instance=%q, нужно %+v", key, r.Target, r.Kind, r.Instance, w)
+		}
+	}
+	if program.Target != "m:0" || program.Kind != alice.CapMode || program.Instance != "program" {
+		t.Errorf("строка программы прибора: %+v", program)
+	}
+	groups := map[string]struct {
+		title string
+		count int
+	}{
+		"on_off":     {"Что делает «включи»", 3},
+		"modes":      {"Режимы", 2},
+		"ranges":     {"Числовые параметры", 1},
+		"toggles":    {"Переключатели", 1},
+		"color":      {"Цвет", 4},
+		"properties": {"Свойства", 1},
+		"events":     {"События прибора", 3},
+	}
+	for _, r := range rows {
+		g, ok := groups[r.Section]
+		if !ok || r.SectionTitle != g.title || r.SectionCount != g.count {
+			t.Errorf("раздел %q: заголовок %q, строк %d", r.Section, r.SectionTitle, r.SectionCount)
+		}
+	}
+}
+
 // Сводка на вкладке «Сопоставления»: функция прибора и её значение, пересчёт и умение Алисы.
 // У полей редактора - значение сейчас и пределы, у показания - пересчёт значения сейчас.
 func TestMapSummary(t *testing.T) {
@@ -29,7 +127,13 @@ func TestMapSummary(t *testing.T) {
 	f.login()
 	_, body := f.get("/devices/oven")
 	for _, want := range []string{`id="summary"`, `<tbody id="mappings">`, `<td>программа прибора</td><td>не идёт</td>`,
-		`<code title="Cooking.Oven.Status.CurrentCavityTemperature">CurrentCavityTemperature</code></td><td>22</td>`, `<a href="#properties">Изменить</a>`,
+		`data-group="on_off"`, `<span class="map-group-title">Что делает «включи»</span>`,
+		`data-group="modes"`, `<span class="map-group-title">Режимы</span>`,
+		`data-target="m:0"`, `data-target="r:0"`, `data-target="p:1"`,
+		`<code title="Cooking.Oven.Status.CurrentCavityTemperature">CurrentCavityTemperature</code><span class="map-key">`,
+		`<span class="tech map-key-text">Cooking.Oven.Status.CurrentCavityTemperature</span>`,
+		`<button type="button" class="ghost map-copy" data-copy-key>Копировать имя</button>`,
+		`<td>22</td>`, `<a href="#properties">Изменить</a>`, `data-mapping-reset`,
 		`<datalist id="dl-numeric" data-keys>`, `<option value="Cooking.Oven.Option.SetpointTemperature" label="от 30 до 275">`,
 		`<option value="Cooking.Oven.Status.CurrentCavityTemperature" label="сейчас 22" data-now="22">`,
 		`<span class="hint" data-hint>сейчас 22</span>`, `<p class="hint" data-result data-raw="22">сейчас 22 → 22 °C</p>`} {

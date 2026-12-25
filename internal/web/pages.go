@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
+	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -143,6 +144,8 @@ type deviceRow struct {
 	Notice  string `json:"notice"`
 	// Values - показания плитки одной строкой.
 	Values string `json:"values"`
+	// Quick - частые команды плитки: режим и число, без питания. В потоке состояния их нет.
+	Quick []commandView `json:"-"`
 }
 
 // roomGroup - приборы одной комнаты по имени. Room пусто - приборы без комнаты.
@@ -301,9 +304,13 @@ func (s *Server) deviceRows(cfg *config.Config) []deviceRow {
 	for _, id := range slices.Sorted(maps.Keys(cfg.Devices)) {
 		d := cfg.Devices[id]
 		st := s.status(id, d)
-		out = append(out, deviceRow{ID: id, Name: d.Name, Room: d.Room, Source: d.Source, ConfirmPower: d.ConfirmPower,
+		row := deviceRow{ID: id, Name: d.Name, Room: d.Room, Source: d.Source, ConfirmPower: d.ConfirmPower,
 			Icon: s.iconOf(id, d), Tone: st.Tone, Online: st.Online, Waiting: st.Waiting, State: st.Text,
-			Switch: st.Switch, On: st.On, Problem: st.Problem, Notice: st.Notice, Values: s.tileValues(id, &st)})
+			Switch: st.Switch, On: st.On, Problem: st.Problem, Notice: st.Notice, Values: s.tileValues(id, &st)}
+		if dev, ok := s.gw.Device(id); ok {
+			row.Quick = quickCommands(dev, id)
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -714,12 +721,19 @@ type deviceView struct {
 	Preview  *previewView
 	Commands []commandView
 	Editor   *editorView
+	// DraftState - введённые значения разделов с ошибкой сохранения для скрипта черновика;
+	// SavedEditor - редактор последних сохранённых значений: по нему скрипт считает правки.
+	DraftState  string
+	SavedEditor *editorView
 	// CopyFrom - другие приборы того же типа с собственными сопоставлениями: откуда можно
 	// скопировать; TypeName - тип прибора по-русски; CanMoveToType - у прибора есть
 	// собственные сопоставления, которые можно перенести в профиль типа.
 	CopyFrom      []choice
 	TypeName      string
 	CanMoveToType bool
+	// NewDevice - у прибора ещё нет собственных сопоставлений и профиля его типа: в начале
+	// вкладки «Сопоставления» показывается короткий сценарий первого запуска.
+	NewDevice bool
 	// Tab - вкладка, которую страница открывает без адреса раздела: с ошибкой формы или
 	// предпросмотром; Focus - раздел, к которому она прокручивается.
 	Tab, Focus string
@@ -741,6 +755,10 @@ func tabOf(section string) string {
 type draft struct {
 	section string
 	err     string
+	// errs - ошибки разделов при сохранении нескольких разделов: текст у каждого раздела.
+	errs map[string]string
+	// raw - введённые значения разделов с ошибкой: раздел -> поле формы -> значение.
+	raw     map[string]map[string]string
 	device  *config.Device
 	profile *profile.Profile
 	presets map[int]string
@@ -829,6 +847,7 @@ func (s *Server) renderDevice(w http.ResponseWriter, sess *session, status int, 
 		v.Mappings = mapRows(active, &st, hc)
 		v.TypeName = typeName(haType)
 		v.CanMoveToType = dc.Profile != nil
+		v.NewDevice = dc.Profile == nil && cfg.Profiles[haType] == nil
 		v.CopyFrom = s.copySources(cfg, id, haType)
 		info := hc.Info()
 		v.NoCapabilities = len(info) == 0
@@ -837,6 +856,19 @@ func (s *Server) renderDevice(w http.ResponseWriter, sess *session, status int, 
 			forType: cfg.Profiles[haType], forDevice: dc.Profile, device: true, lg: propsSource(dc.Source),
 			desc: desc, values: slices.Collect(maps.Keys(st.Values)), now: profile.WithStatusNames(st.Values), program: st.ActiveProgram}
 		v.Editor = buildEditor(t, sess.csrf, version, d.profile, d.section, d.err)
+		for sec, msg := range d.errs {
+			if sv := v.Editor.Sections[sec]; sv != nil {
+				sv.Error = msg
+			}
+		}
+		if d.profile != nil || len(d.errs) > 0 || len(d.raw) > 0 {
+			v.SavedEditor = buildEditor(t, sess.csrf, version, nil, "", "")
+		}
+		if len(d.raw) > 0 {
+			if state, err := json.Marshal(d.raw); err == nil {
+				v.DraftState = string(state)
+			}
+		}
 	}
 	s.render(w, status, "device", s.newPage(sess, "devices", dc.Name, v))
 }
@@ -1099,6 +1131,21 @@ func commands(dev alice.Device, id string) []commandView {
 	return out
 }
 
+// quickCommands - частые команды плитки: режим и число, без питания. Сначала режимы,
+// затем числа, порядок внутри групп - как у возможностей устройства.
+func quickCommands(dev alice.Device, id string) []commandView {
+	var modes, ranges []commandView
+	for _, cv := range commands(dev, id) {
+		switch cv.Type {
+		case alice.CapMode:
+			modes = append(modes, cv)
+		case alice.CapRange:
+			ranges = append(ranges, cv)
+		}
+	}
+	return append(modes, ranges...)
+}
+
 func (s *Server) saveDevice(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
 	f := r.PostForm
@@ -1356,6 +1403,143 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, sess *session, t
 	}
 }
 
+// sectionForm - поля формы одного раздела профиля: остальные разделы и служебные поля
+// отбрасываются, чтобы ошибка одного раздела не мешала сохранить остальные.
+func sectionForm(section string, form url.Values) url.Values {
+	out := url.Values{}
+	for k, vs := range form {
+		if len(vs) == 0 {
+			continue
+		}
+		ok := false
+		switch section {
+		case "yandex_type":
+			ok = k == "yandex_type"
+		case "on_off":
+			ok = k == "on_off" || strings.HasPrefix(k, "power_")
+		case "default_program":
+			ok = k == "default_program"
+		case "default_options":
+			ok = strings.HasPrefix(k, "o.")
+		case "modes":
+			ok = strings.HasPrefix(k, "m.")
+		case "ranges":
+			ok = strings.HasPrefix(k, "r.")
+		case "toggles":
+			parts := strings.Split(k, ".")
+			if len(parts) == 3 && parts[0] == "t" && allDigits(parts[1]) {
+				switch parts[2] {
+				case "instance", "setting", "on", "off", "delete":
+					ok = true
+				}
+			}
+		case "color":
+			ok = strings.HasPrefix(k, "color_")
+		case "properties":
+			ok = strings.HasPrefix(k, "p.")
+		case "events":
+			ok = strings.HasPrefix(k, "b.") || strings.HasPrefix(k, "f.") || strings.HasPrefix(k, "w.")
+		case "tile":
+			parts := strings.Split(k, ".")
+			if len(parts) == 3 && parts[0] == "t" && allDigits(parts[1]) {
+				switch parts[2] {
+				case "item", "status", "unit", "label":
+					ok = true
+				}
+			}
+		}
+		if ok {
+			out[k] = []string{vs[0]}
+		}
+	}
+	return out
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func decimalValid(raw string) bool {
+	v, err := strconv.ParseFloat(strings.Replace(strings.TrimSpace(raw), ",", ".", 1), 64)
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// draftNumericInvalid - поле формы с числом, которое parseField не разберёт. Для показа
+// черновика такое поле оставляют пустым, а точный ввод передают скрипту.
+func draftNumericInvalid(section, key, value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	if section == "color" {
+		switch key {
+		case "color_hue_max":
+			return !decimalValid(value)
+		case "color_min_k", "color_max_k":
+			_, err := strconv.Atoi(value)
+			return err != nil
+		}
+	}
+	parts := strings.Split(key, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	switch section {
+	case "ranges":
+		if parts[0] == "r" && (parts[2] == "min" || parts[2] == "max" || parts[2] == "precision") {
+			return !decimalValid(value)
+		}
+	case "properties":
+		if parts[0] == "p" && (parts[2] == "min" || parts[2] == "max" || parts[2] == "scale" ||
+			parts[2] == "offset" || parts[2] == "volume") {
+			return !decimalValid(value)
+		}
+	}
+	return false
+}
+
+// draftField - редактор для раздела с ошибкой: строки с отметкой «удалить» и нечисловые
+// числа остаются видимыми в черновике, а их точный ввод передаётся скрипту отдельно.
+// ok - в форме есть что показать; слишком длинные поля в черновик не возвращаются.
+func draftField(section string, form url.Values, desc *appliance.Description) (patch *profile.Profile, raw map[string]string, ok bool) {
+	clean := url.Values{}
+	raw = map[string]string{}
+	for k, vs := range form {
+		v := ""
+		if len(vs) > 0 {
+			v = vs[0]
+		}
+		if len(v) > maxValue {
+			continue
+		}
+		if strings.HasSuffix(k, ".delete") {
+			if v != "" {
+				raw[k] = v
+			}
+			continue
+		}
+		if draftNumericInvalid(section, k, v) {
+			raw[k] = v
+			continue
+		}
+		clean[k] = []string{v}
+	}
+	ok = len(clean) > 0
+	patch, err := parseFieldDesc(section, clean, desc)
+	if err != nil || patch == nil {
+		patch = &profile.Profile{}
+	}
+	return patch, raw, ok
+}
+
 // saveDeviceProfile сохраняет поле переопределения профиля прибора.
 func (s *Server) saveDeviceProfile(w http.ResponseWriter, r *http.Request, sess *session) {
 	id, field := r.PathValue("id"), r.PathValue("field")
@@ -1364,8 +1548,9 @@ func (s *Server) saveDeviceProfile(w http.ResponseWriter, r *http.Request, sess 
 		s.notFound(w, sess)
 		return
 	}
-	patch, err := parseField(field, r.PostForm)
-	var next *profile.Profile
+	desc := hc.Appliance.Describe()
+	form := sectionForm(field, r.PostForm)
+	patch, err := parseFieldDesc(field, form, &desc)
 	if err == nil && r.PostForm.Get("op") == "preview" {
 		s.previewProfile(w, sess, id, field, patch, hc)
 		return
@@ -1378,14 +1563,26 @@ func (s *Server) saveDeviceProfile(w http.ResponseWriter, r *http.Request, sess 
 			}
 			haType := hc.Appliance.Describe().Type
 			t := &editTarget{builtin: profile.BuiltinProfile(haType), forType: c.Profiles[haType], forDevice: d.Profile, device: true}
-			next = applyField(t, field, patch, r.PostForm.Get("op") == "reset")
-			d.Profile = next
+			d.Profile = applyField(t, field, patch, r.PostForm.Get("op") == "reset")
 			c.Devices[id] = d
 			return nil
 		})
 	}
 	if err != nil {
-		s.renderDevice(w, sess, http.StatusBadRequest, id, &draft{section: field, err: s.explain("devices."+id, err), profile: next})
+		cfg, _ := s.file.Current()
+		var display *profile.Profile
+		d := &draft{section: field, err: s.explain("devices."+id, err)}
+		if dc, ok := cfg.Devices[id]; ok {
+			dp, raw, shown := draftField(field, form, &desc)
+			if shown {
+				display = setField(dc.Profile, field, dp)
+			}
+			if len(raw) > 0 {
+				d.raw = map[string]map[string]string{field: raw}
+			}
+		}
+		d.profile = display
+		s.renderDevice(w, sess, http.StatusBadRequest, id, d)
 		return
 	}
 	s.done(w, r, sess, "/devices/"+id+"#"+field, "Сохранено. Алиса узнает об изменении после обновления списка устройств.")
@@ -1462,7 +1659,9 @@ func (s *Server) moveToTypeProfile(w http.ResponseWriter, r *http.Request, sess 
 }
 
 // saveProfileBulk сохраняет несколько разделов профиля прибора одним действием «Сохранить всё».
-// Разделы сохраняются последовательно: ошибка одного не отменяет ранее сохранённые.
+// Разделы сохраняются последовательно: ошибка одного не отменяет ранее сохранённые. При ошибке
+// страница открывается с сохранёнными разделами, введёнными значениями ошибочных разделов и
+// текстом ошибки у каждого такого раздела.
 func (s *Server) saveProfileBulk(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
 	hc, ok := s.gw.HomeConnect(id)
@@ -1483,19 +1682,15 @@ func (s *Server) saveProfileBulk(w http.ResponseWriter, r *http.Request, sess *s
 		s.done(w, r, sess, to, "Сохранено. Алиса узнает об изменении после обновления списка устройств.")
 		return
 	}
-	// Одна проверка длины полей: parseField иначе приписал бы её каждой секции.
-	for _, vs := range r.PostForm {
-		for _, v := range vs {
-			if len(v) > maxValue {
-				s.failed(w, r, sess, to, s.explain("devices."+id, invalid("значение длиннее %d байт", maxValue)))
-				return
-			}
-		}
-	}
-	haType := hc.Appliance.Describe().Type
+	desc := hc.Appliance.Describe()
+	haType := desc.Type
+	errs := map[string]string{}
+	raws := map[string]map[string]string{}
+	patches := map[string]*profile.Profile{}
 	var failed []string
 	for _, section := range sections {
-		patch, err := parseField(section, r.PostForm)
+		form := sectionForm(section, r.PostForm)
+		patch, err := parseFieldDesc(section, form, &desc)
 		if err == nil {
 			// Свежая версия перед каждым разделом: каждый s.change её инкрементит.
 			_, version := s.file.Current()
@@ -1511,14 +1706,33 @@ func (s *Server) saveProfileBulk(w http.ResponseWriter, r *http.Request, sess *s
 			})
 		}
 		if err != nil {
-			failed = append(failed, fieldTitle(section)+": "+s.explain("devices."+id, err))
+			failed = append(failed, section)
+			errs[section] = s.explain("devices."+id, err)
+			dp, raw, shown := draftField(section, form, &desc)
+			if shown {
+				patches[section] = dp
+			}
+			if len(raw) > 0 {
+				raws[section] = raw
+			}
 		}
 	}
 	if len(failed) == 0 {
 		s.done(w, r, sess, to, "Сохранено. Алиса узнает об изменении после обновления списка устройств.")
 		return
 	}
-	s.failed(w, r, sess, to, strings.Join(failed, "; "))
+	// В редакторе - последние сохранённые разделы и введённое в ошибочные разделы.
+	cfg, _ := s.file.Current()
+	var display *profile.Profile
+	if dc, ok := cfg.Devices[id]; ok {
+		display = dc.Profile
+		for _, section := range failed {
+			if patch, ok := patches[section]; ok {
+				display = setField(display, section, patch)
+			}
+		}
+	}
+	s.renderDevice(w, sess, http.StatusBadRequest, id, &draft{section: failed[0], errs: errs, raw: raws, profile: display})
 }
 
 // fieldTitle - русское заголовок раздела по имени поля профиля.
@@ -1626,17 +1840,23 @@ func (s *Server) renderType(w http.ResponseWriter, sess *session, status int, ha
 		d = &draft{}
 	}
 	v := typeView{Type: haType, Name: typeName(haType), Devices: devices, Editor: buildEditor(t, sess.csrf, version, d.profile, d.section, d.err)}
+	for sec, msg := range d.errs {
+		if sv := v.Editor.Sections[sec]; sv != nil {
+			sv.Error = msg
+		}
+	}
 	s.render(w, status, "profile", s.newPage(sess, "profiles", "Профиль "+v.Name, v))
 }
 
 func (s *Server) saveTypeProfile(w http.ResponseWriter, r *http.Request, sess *session) {
 	haType, field := r.PathValue("type"), r.PathValue("field")
 	cfg, _ := s.file.Current()
-	if _, _, ok := s.typeTarget(cfg, haType); !ok || !knownField(field) {
+	t, _, ok := s.typeTarget(cfg, haType)
+	if !ok || !knownField(field) {
 		s.notFound(w, sess)
 		return
 	}
-	patch, err := parseField(field, r.PostForm)
+	patch, err := parseFieldDesc(field, sectionForm(field, r.PostForm), &t.desc)
 	var next *profile.Profile
 	if err == nil {
 		err = s.change(r.PostForm.Get("version"), "profiles."+haType+"."+field, func(c *config.Config) error {
@@ -2306,94 +2526,8 @@ func propsType(haType string) bool {
 	return profile.LGType(haType) || profile.SmartThingsType(haType) || haType == profile.LGTVType || haType == profile.SamsungTVType
 }
 
-// suggestItem - одно предложение сопоставления: имя из описания прибора,instance и раздел редактора.
-type suggestItem struct {
-	Name     string `json:"name"`
-	Instance string `json:"instance"`
-	Section  string `json:"section"`
-	Type     string `json:"type"`
-}
-
-// builtinEntry - запись встроенного профиля для сопоставления: ключ, instance, раздел, тип.
-type builtinEntry struct {
-	Key      string
-	Instance string
-	Section  string
-	Type     string
-}
-
-// buildBuiltinCorpus - все ключи из всех встроенных профилей с их разделами и instance.
-// Для программ ключ - полное имя программы; для переключателей и свойств - Setting/Status;
-// для событий - ключ Button; для on_off - само значение OnOff.
-func buildBuiltinCorpus() []builtinEntry {
-	var out []builtinEntry
-	for _, haType := range profile.BuiltinTypes() {
-		p := profile.BuiltinProfile(haType)
-		if p == nil {
-			continue
-		}
-		// Программы режимов.
-		for _, m := range p.Modes {
-			for k := range m.Programs {
-				out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes", Type: "mode"})
-			}
-			// Значения перечислений режимов (Option + Values).
-			if m.Option != "" {
-				out = append(out, builtinEntry{Key: m.Option, Instance: m.Instance, Section: "modes", Type: "mode"})
-				for k := range m.Values {
-					out = append(out, builtinEntry{Key: k, Instance: m.Instance, Section: "modes", Type: "mode"})
-				}
-			}
-		}
-		// Переключатели.
-		for _, t := range p.Toggles {
-			if t.Setting != "" {
-				out = append(out, builtinEntry{Key: t.Setting, Instance: t.Instance, Section: "toggles", Type: "toggle"})
-			}
-		}
-		// Свойства.
-		for _, pr := range p.Properties {
-			if pr.Status != "" {
-				out = append(out, builtinEntry{Key: pr.Status, Instance: pr.Instance, Section: "properties", Type: "property"})
-			}
-		}
-		// События.
-		if p.Events != nil {
-			for k := range p.Events.Button {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
-			}
-			for _, k := range p.Events.FoodLevel {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
-			}
-			for _, k := range p.Events.WaterLevel {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
-			}
-			for _, k := range p.Events.WaterLevelIfKnown {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
-			}
-			for _, k := range p.Events.Empty {
-				out = append(out, builtinEntry{Key: k, Instance: "", Section: "events", Type: "event"})
-			}
-		}
-		// OnOff: если это питание, предложить как on_off.
-		if p.OnOff == "power" {
-			out = append(out, builtinEntry{Key: appliance.SettingPowerState, Instance: "", Section: "on_off", Type: "on_off"})
-		}
-	}
-	return out
-}
-
-// lastSegment - последний сегмент имени после точки, для сопоставления по ключевому слову.
-func lastSegment(name string) string {
-	i := strings.LastIndex(name, ".")
-	if i < 0 {
-		return name
-	}
-	return name[i+1:]
-}
-
-// suggestProfile предлагает сопоставления из описания прибора по встроенным профилям.
-// Два уровня: точное совпадение полного имени, затем уникальное ключевое слово.
+// suggestProfile предлагает сопоставления из описания прибора по известным соответствиям
+// встроенных профилей. Ответ содержит цель в форме редактора, чтобы принять её в черновик.
 func (s *Server) suggestProfile(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
 	hc, ok := s.gw.HomeConnect(id)
@@ -2401,56 +2535,17 @@ func (s *Server) suggestProfile(w http.ResponseWriter, r *http.Request, sess *se
 		plainError(w, "Прибор не найден", http.StatusNotFound)
 		return
 	}
+	st := hc.Appliance.State()
 	desc := hc.Appliance.Describe()
-	corpus := buildBuiltinCorpus()
-
-	// Собрать все имена из описания прибора.
-	var names []string
-	names = append(names, desc.Programs...)
-	for k := range desc.Options {
-		names = append(names, k)
+	active := hcdevice.ActiveProfile(hc.Profile, &desc)
+	observed := slices.Sorted(maps.Keys(st.Values))
+	suggestions := suggestFor(desc, active, profile.BuiltinProfile(desc.Type), observed)
+	lang := langOf(w)
+	for i := range suggestions {
+		suggestions[i].Target = suggestTarget(suggestions[i], lang)
 	}
-	names = append(names, desc.Commands...)
-	names = append(names, desc.Events...)
-	names = append(names, desc.Reports...)
-
-	// Индекс корпуса: точное совпадение и ключевые слова.
-	exact := make(map[string][]builtinEntry)
-	keyword := make(map[string][]builtinEntry)
-	for _, e := range corpus {
-		exact[e.Key] = append(exact[e.Key], e)
-		kw := strings.ToLower(lastSegment(e.Key))
-		keyword[kw] = append(keyword[kw], e)
-	}
-
-	seen := make(map[string]bool)
-	var suggestions []suggestItem
-
-	for _, name := range names {
-		if seen[name] {
-			continue
-		}
-		// Уровень 1: точное совпадение.
-		if matches, ok := exact[name]; ok && len(matches) > 0 {
-			// Берём первое совпадение (один ключ может быть в нескольких профилях,
-			// но для одного прибора актуален только его тип; берём первый).
-			m := matches[0]
-			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section, Type: m.Type})
-			seen[name] = true
-			continue
-		}
-		// Уровень 2: ключевое слово (последний сегмент), только если uniquely maps to ONE builtin.
-		kw := strings.ToLower(lastSegment(name))
-		if matches, ok := keyword[kw]; ok && len(matches) == 1 {
-			m := matches[0]
-			suggestions = append(suggestions, suggestItem{Name: name, Instance: m.Instance, Section: m.Section, Type: m.Type})
-			seen[name] = true
-			continue
-		}
-		// Не uniquely mapped - пропускаем (не предлагаем).
-	}
-
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(struct {
 		Suggestions []suggestItem `json:"suggestions"`
 	}{suggestions})

@@ -365,7 +365,8 @@ func sameField(a, b *profile.Profile, field string) bool {
 		if len(n.Tile) == 0 {
 			n.Tile = nil
 		}
-		if n.Events != nil && len(n.Events.Button) == 0 && len(n.Events.FoodLevel) == 0 && len(n.Events.WaterLevel) == 0 {
+		if n.Events != nil && len(n.Events.Button) == 0 && len(n.Events.FoodLevel) == 0 &&
+			len(n.Events.FoodLevelIfKnown) == 0 && len(n.Events.WaterLevel) == 0 && len(n.Events.WaterLevelIfKnown) == 0 {
 			n.Events = nil
 		}
 		return n
@@ -438,6 +439,12 @@ func fk(parts ...any) string {
 
 // parseField разбирает форму раздела field в профиль, где задано только это поле.
 func parseField(field string, form url.Values) (*profile.Profile, error) {
+	return parseFieldDesc(field, form, nil)
+}
+
+// parseFieldDesc - как parseField, и по описанию прибора определяет, программе или значению
+// перечисления принадлежит новое значение режима.
+func parseFieldDesc(field string, form url.Values, desc *appliance.Description) (*profile.Profile, error) {
 	for _, vs := range form {
 		for _, v := range vs {
 			if len(v) > maxValue {
@@ -472,20 +479,28 @@ func parseField(field string, form url.Values) (*profile.Profile, error) {
 		}
 	case "modes":
 		p.Modes = []profile.Mode{}
-		for i := 0; form.Has(fk("m", i, "source")); i++ {
+		for i := 0; form.Has(fk("m", i, "instance")) || form.Has(fk("m", i, "source")); i++ {
 			if form.Get(fk("m", i, "delete")) != "" {
 				continue
 			}
 			mapping := map[string]string{}
+			first := ""
 			for j := 0; form.Has(fk("m", i, "k", j)); j++ {
 				if form.Get(fk("m", i, "k", j, "delete")) != "" {
 					continue
 				}
 				if k, v := get(fk("m", i, "k", j)), get(fk("m", i, "v", j)); k != "" && v != "" {
 					mapping[k] = v
+					if first == "" {
+						first = k
+					}
 				}
 			}
-			m := newMode(get(fk("m", i, "instance")), get(fk("m", i, "source")), mapping)
+			source := get(fk("m", i, "source"))
+			if source == "" && first != "" {
+				source = modeSource(first, desc)
+			}
+			m := newMode(get(fk("m", i, "instance")), source, mapping)
 			// Запасная настройка и другие значения бывают только у режима с настройкой.
 			if m.Option != "" {
 				m.FallbackOption = get(fk("m", i, "fallback"))
@@ -504,7 +519,11 @@ func parseField(field string, form url.Values) (*profile.Profile, error) {
 			p.Modes = append(p.Modes, m)
 		}
 		if instance := get("m.new.instance"); instance != "" {
-			p.Modes = append(p.Modes, newMode(instance, get("m.new.source"), map[string]string{}))
+			if _, legacy := form["m.new.source"]; legacy || !form.Has("m.new.k") {
+				p.Modes = append(p.Modes, newMode(instance, get("m.new.source"), map[string]string{}))
+			} else if k, v := get("m.new.k"), get("m.new.v"); k != "" && v != "" {
+				p.Modes = append(p.Modes, newMode(instance, modeSource(k, desc), map[string]string{k: v}))
+			}
 		}
 	case "ranges":
 		p.Ranges = []profile.Range{}
@@ -635,14 +654,25 @@ func parseField(field string, form url.Values) (*profile.Profile, error) {
 		if len(button) > 0 {
 			p.Events.Button = button
 		}
-		for j := 0; form.Has(fk("f", j)); j++ {
-			if v := get(fk("f", j)); v != "" && !slices.Contains(p.Events.FoodLevel, v) {
-				p.Events.FoodLevel = append(p.Events.FoodLevel, v)
-			}
-		}
-		for j := 0; form.Has(fk("w", j)); j++ {
-			if v := get(fk("w", j)); v != "" && !slices.Contains(p.Events.WaterLevel, v) {
-				p.Events.WaterLevel = append(p.Events.WaterLevel, v)
+		for _, lvl := range []struct {
+			prefix         string
+			plain, ifKnown *[]string
+		}{{"f", &p.Events.FoodLevel, &p.Events.FoodLevelIfKnown}, {"w", &p.Events.WaterLevel, &p.Events.WaterLevelIfKnown}} {
+			for j := 0; form.Has(fk(lvl.prefix, j)); j++ {
+				v := get(fk(lvl.prefix, j))
+				if v == "" {
+					continue
+				}
+				dst := lvl.plain
+				if form.Get(fk(lvl.prefix, j, "ifknown")) != "" {
+					dst = lvl.ifKnown
+				}
+				if !slices.Contains(*dst, v) {
+					*dst = append(*dst, v)
+				}
+				if form.Get(fk(lvl.prefix, j, "empty")) != "" && !slices.Contains(p.Events.Empty, v) {
+					p.Events.Empty = append(p.Events.Empty, v)
+				}
 			}
 		}
 	}
@@ -654,6 +684,44 @@ func newMode(instance, source string, mapping map[string]string) profile.Mode {
 		return profile.Mode{Instance: instance, Programs: mapping}
 	}
 	return profile.Mode{Instance: instance, Option: source, Values: mapping}
+}
+
+// modeSource - откуда значение режима: программа прибора или перечисление его параметра.
+// Описание прибора подсказывает владельцу выбор, а неизвестное значение остаётся программой.
+func modeSource(key string, desc *appliance.Description) string {
+	if key == "" || desc == nil {
+		return sourcePrograms
+	}
+	if slices.Contains(desc.Programs, key) {
+		return sourcePrograms
+	}
+	var options []string
+	for opt, o := range desc.Options {
+		if slices.Contains(o.Values, key) {
+			options = append(options, opt)
+		}
+	}
+	if len(options) > 0 {
+		slices.Sort(options)
+		return options[0]
+	}
+	return sourcePrograms
+}
+
+// examplePlaceholder - пример значения для пустого поля имени функции прибора.
+func examplePlaceholder(list []keyChoice) string {
+	if len(list) == 0 {
+		return ""
+	}
+	return "например " + short(list[0].Value)
+}
+
+// exampleValuesPlaceholder - пример имени из списка значений.
+func exampleValuesPlaceholder(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return "например " + short(values[0])
 }
 
 // optionValue - значение параметра из поля формы: число, флаг или имя значения перечисления.
@@ -717,7 +785,9 @@ func choices(list []string, cur, blank string, labels map[string]string) []choic
 
 type sectionView struct {
 	Title, Action, Origin, ResetLabel, Error string
-	Overridden                               bool
+	// CountLabel - «N сопоставлений» в заголовке раздела; пусто - сопоставлений нет.
+	CountLabel string
+	Overridden bool
 	// Preview - кнопка «Предпросмотр»: только на странице прибора.
 	Preview bool
 }
@@ -733,9 +803,13 @@ type row struct {
 	// Probe - режим Алисы для кнопки «Проверить»; пусто - кнопки нет.
 	Probe string
 	// Label - имя функции прибора коротко; полное - в подсказке.
-	Label   string
-	Value   string
-	Choices []choice
+	Label string
+	// Placeholder - пример имени функции для пустого поля.
+	Placeholder string
+	Value       string
+	Choices     []choice
+	// Empty - событие уровня значит «уже нет»; IfKnown - прибор учитывает его, только если сообщает о нём.
+	Empty, IfKnown bool
 }
 
 type modeView struct {
@@ -744,7 +818,9 @@ type modeView struct {
 	Instances   []choice
 	Source      string
 	SourceLabel string
-	Rows        []row
+	// KeyChoices - имена функций прибора для пустых строк этого режима.
+	KeyChoices []keyChoice
+	Rows       []row
 	// Fallback и Also - запасная настройка и другие значения режима для формы.
 	// Also - пары «значение=режим» через запятую.
 	Fallback, Also string
@@ -755,17 +831,23 @@ type rangeView struct {
 	Index                       int
 	Instances, Units            []choice
 	Option, Min, Max, Precision string
-	Hint, Warn                  string
-	New                         bool
+	Hint, Warn, Placeholder     string
+	// Missing - параметра нет в описании прибора.
+	Missing bool
+	New     bool
 }
 
 type toggleView struct {
-	Index      int
-	Instances  []choice
-	Setting    string
-	On, Off    string
+	Index     int
+	Instances []choice
+	Setting   string
+	On, Off   string
+	// Values - значения настройки из описания прибора для подсказки полям «включено» и «выключено».
+	Values     []string
 	Hint, Warn string
-	New        bool
+	// Missing - настройки нет в описании прибора.
+	Missing bool
+	New     bool
 }
 
 // powerView - питание через свойство прибора; Idle - значения через запятую. Подсказки - к
@@ -773,7 +855,9 @@ type toggleView struct {
 type powerView struct {
 	Setting, On, Off, State, Idle, Allowed string
 	SettingHint, StateHint, AllowedHint    string
-	Warn                                   string
+	// SettingMissing - свойства нет в описании прибора.
+	SettingMissing bool
+	Warn           string
 }
 
 type propertyView struct {
@@ -787,10 +871,8 @@ type propertyView struct {
 	Convert       []choice
 	Scale, Offset string
 	Min, Max      string
-	// Volume - объём для пересчёта веса воды; ShowVolume - показать поле: у прибора - только если он
-	// сообщает эту функцию, а на странице типа прибора нет.
-	Volume     string
-	ShowVolume bool
+	// Volume - объём для пересчёта веса воды.
+	Volume string
 	// Events - значения Алисы для подсказок у события.
 	Events []choice
 	// Warn - чего из свойства нет в документации Яндекса; Fit - функция прибора не подходит
@@ -799,8 +881,10 @@ type propertyView struct {
 	// Hint - подсказка к состоянию прибора. Result - пересчёт значения сейчас словами, Raw -
 	// само значение для пересчёта в скрипте; пусто - числа сейчас нет.
 	Hint, Result, Raw string
-	Rows              []row
-	New               bool
+	// DataValues - значения состояния из описания прибора для подсказок строкам события.
+	DataValues []string
+	Rows       []row
+	New        bool
 }
 
 type editorView struct {
@@ -808,6 +892,10 @@ type editorView struct {
 	Sections      map[string]*sectionView
 	// Списки для подсказок в полях имён функций прибора.
 	Programs, NumericOptions, Settings, Statuses, Events []keyChoice
+	// ModeKeys - программы и значения перечислений для нового режима; ModeExample их пример.
+	ModeKeys    []keyChoice
+	ModeExample string
+	ModeExtras  bool
 
 	YandexTypes, OnOff, DefaultProgram []choice
 	// ProbeAction - адрес кнопки «Проверить» у режимов; пусто - кнопок нет.
@@ -819,6 +907,7 @@ type editorView struct {
 	Options                          []row
 	Modes                            []modeView
 	NewModeInstances, NewModeSources []choice
+	NewModeValues                    []choice
 	Ranges                           []rangeView
 	Toggles                          []toggleView
 	Color                            colorView
@@ -898,7 +987,7 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 			continue
 		}
 		sv := &sectionView{Title: f.title, Action: t.action + "/" + f.name, Origin: t.overrideOrigin(f.name), Preview: t.device,
-			Overridden: has(t.override(), f.name), ResetLabel: t.resetLabel(f.name)}
+			CountLabel: sectionCountLabel(f.name, eff), Overridden: has(t.override(), f.name), ResetLabel: t.resetLabel(f.name)}
 		if f.name == section {
 			sv.Error = errText
 		}
@@ -963,7 +1052,23 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 			v.Programs[i].Label = "идёт сейчас"
 		}
 	}
+	descEvents := uniq(desc.Events)
+	for i, c := range v.Events {
+		if c.Label == "" && slices.Contains(descEvents, c.Value) {
+			v.Events[i].Label = "из описания прибора"
+		}
+	}
 	slices.Sort(enums)
+	var enumValues []string
+	for _, k := range enums {
+		enumValues = append(enumValues, desc.Options[k].Values...)
+	}
+	v.ModeKeys = t.keyChoices(uniq(append(slices.Clone(programs), enumValues...)))
+	if len(v.Programs) > 0 {
+		v.ModeExample = examplePlaceholder(v.Programs)
+	} else {
+		v.ModeExample = examplePlaceholder(v.ModeKeys)
+	}
 	us := users(eff)
 
 	v.YandexTypes = named(profile.YandexTypes, eff.YandexType, blankIf(eff.YandexType == "", "не задан"), yandexTypeNames)
@@ -975,10 +1080,12 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 	if t.lg || eff.Power != nil {
 		v.Power = &powerView{}
 		if pw := eff.Power; pw != nil {
+			_, known := desc.Options[pw.Setting]
 			v.Power = &powerView{Setting: pw.Setting, On: pw.On, Off: pw.Off, State: pw.State,
 				Idle: strings.Join(pw.Idle, ", "), Allowed: pw.Allowed, SettingHint: t.hint(pw.Setting),
 				StateHint: t.hint(pw.State), AllowedHint: t.hint(pw.Allowed),
-				Warn: taken(us, pw.Setting, itemLabel(alice.CapOnOff, "on"))}
+				SettingMissing: pw.Setting != "" && len(desc.Options) > 0 && !known,
+				Warn:           taken(us, pw.Setting, itemLabel(alice.CapOnOff, "on"))}
 		}
 	}
 	v.DefaultProgram = choices(uniq(desc.Programs), eff.DefaultProgram, blankIf(eff.DefaultProgram == "", "не задана"), nil)
@@ -1004,7 +1111,11 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 		}
 		v.Options = append(v.Options, r)
 	}
-	v.Options = append(v.Options, blank(len(v.Options), 1)...)
+	blanks := blank(len(v.Options), 1)
+	for i := range blanks {
+		blanks[i].Placeholder = examplePlaceholder(v.NumericOptions)
+	}
+	v.Options = append(v.Options, blanks...)
 
 	modeValues := func(cur string) []choice { return named(profile.ModeValues, cur, "-", modeValueNames) }
 	for i, m := range eff.Modes {
@@ -1029,6 +1140,7 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 			}
 		}
 		keys = uniq(append(slices.Clone(known), slices.Collect(maps.Keys(mapping))...))
+		mv.KeyChoices = t.keyChoices(keys)
 		for j, k := range keys {
 			label := short(k)
 			if m.Programs != nil {
@@ -1037,29 +1149,41 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 			mv.Rows = append(mv.Rows, row{Index: j, Key: k, Label: label, Missing: len(known) > 0 && !slices.Contains(known, k),
 				Now: current != "" && k == current, Value: mapping[k], Choices: modeValues(mapping[k]), Probe: mapping[k]})
 		}
+		example := examplePlaceholder(mv.KeyChoices)
 		for _, b := range blank(len(mv.Rows), blankRows) {
 			b.Choices = modeValues("")
+			b.Placeholder = example
 			mv.Rows = append(mv.Rows, b)
+		}
+		if m.Programs == nil {
+			v.ModeExtras = true
 		}
 		v.Modes = append(v.Modes, mv)
 	}
 	v.NewModeInstances = named(profile.ModeInstances, "", "не добавлять", modeInstanceNames)
 	v.NewModeSources = append([]choice{{Value: sourcePrograms, Label: "программы прибора", Selected: true}},
 		choices(enums, "", "", nil)...)
+	v.NewModeValues = named(profile.ModeValues, "", "-", modeValueNames)
 
 	rangeUnits := uniq(slices.Concat(slices.Collect(maps.Values(profile.RangeUnits))...))
 	rangeInstances := slices.Sorted(maps.Keys(profile.RangeUnits))
+	rangePlaceholder := examplePlaceholder(v.NumericOptions)
 	for i, r := range append(slices.Clone(eff.Ranges), profile.Range{}) {
+		_, known := desc.Options[r.Option]
 		v.Ranges = append(v.Ranges, rangeView{Index: i, New: i == len(eff.Ranges),
 			Instances: named(rangeInstances, r.Instance, blankIf(r.Instance == "", "-"), rangeInstanceNames),
 			Units:     named(rangeUnits, r.Unit, "без единицы", unitNames),
 			Option:    r.Option, Min: number(r.Min), Max: number(r.Max), Precision: number(r.Precision), Hint: t.hint(r.Option),
+			Placeholder: rangePlaceholder, Missing: r.Option != "" && len(desc.Options) > 0 && !known,
 			Warn: joinWarn(t.numberFit(r.Option, "числу Алисы"), taken(us, r.Option, itemLabel(alice.CapRange, r.Instance)))})
 	}
 	for i, tg := range append(slices.Clone(eff.Toggles), profile.Toggle{}) {
+		_, known := desc.Options[tg.Setting]
 		v.Toggles = append(v.Toggles, toggleView{Index: i, New: i == len(eff.Toggles), Setting: tg.Setting, On: tg.On, Off: tg.Off,
 			Instances: named(profile.ToggleInstances, tg.Instance, blankIf(tg.Instance == "", "-"), toggleInstanceNames),
-			Hint:      t.hint(tg.Setting), Warn: joinWarn(t.toggleFit(&tg), taken(us, tg.Setting, itemLabel(alice.CapToggle, tg.Instance)))})
+			Values:    slices.Clone(desc.Options[tg.Setting].Values), Hint: t.hint(tg.Setting),
+			Missing: tg.Setting != "" && len(desc.Options) > 0 && !known,
+			Warn:    joinWarn(t.toggleFit(&tg), taken(us, tg.Setting, itemLabel(alice.CapToggle, tg.Instance)))})
 	}
 	if c := eff.Color; c != nil {
 		v.Color = colorView{Setting: c.Setting, Hue: c.Hue, Saturation: c.Saturation, HueMax: number(c.HueMax),
@@ -1121,8 +1245,6 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 			convert, pv.Scale, pv.Offset = convertCustom, number(pr.Scale), number(pr.Offset)
 		}
 		pv.Min, pv.Max, pv.Volume = number(pr.Min), number(pr.Max), number(pr.Volume)
-		_, reported := t.now[pr.Status]
-		pv.ShowVolume = !t.device || pr.Volume != nil || reported || slices.Contains(desc.Reports, pr.Status)
 		pv.Convert = append([]choice{{Value: "", Label: "без пересчёта", Selected: convert == ""}}, conversionChoices(convert)...)
 		events := allEvents
 		if list, ok := profile.EventValues[pr.Instance]; ok && pr.Type == "event" {
@@ -1131,34 +1253,106 @@ func buildEditor(t *editTarget, csrf, version string, draft *profile.Profile, se
 		for _, e := range events {
 			pv.Events = append(pv.Events, choice{Value: e, Label: eventValueNames[e]})
 		}
+		pv.DataValues = slices.Clone(desc.Options[pr.Status].Values)
 		for j, k := range slices.Sorted(maps.Keys(pr.Values)) {
 			pv.Rows = append(pv.Rows, row{Index: j, Key: k, Value: pr.Values[k]})
 		}
-		pv.Rows = append(pv.Rows, blank(len(pv.Rows), blankRows)...)
+		rowExample := exampleValuesPlaceholder(pv.DataValues)
+		for _, b := range blank(len(pv.Rows), blankRows) {
+			b.Placeholder = rowExample
+			pv.Rows = append(pv.Rows, b)
+		}
 		v.Properties = append(v.Properties, pv)
 	}
 
 	var button map[string]string
-	var food, water []string
 	if eff.Events != nil {
-		button, food, water = eff.Events.Button, eff.Events.FoodLevel, eff.Events.WaterLevel
+		button = eff.Events.Button
 	}
 	for j, k := range slices.Sorted(maps.Keys(button)) {
 		v.Buttons = append(v.Buttons, row{Index: j, Key: k, Value: button[k], Choices: named(profile.ButtonValues, button[k], "-", eventValueNames)})
 	}
+	buttonExample := exampleValuesPlaceholder(descEvents)
 	for _, b := range blank(len(v.Buttons), blankRows) {
 		b.Choices = named(profile.ButtonValues, "", "-", eventValueNames)
+		b.Placeholder = buttonExample
 		v.Buttons = append(v.Buttons, b)
 	}
-	for j, k := range food {
-		v.FoodLevel = append(v.FoodLevel, row{Index: j, Key: k})
+	if eff.Events != nil {
+		empty := eff.Events.Empty
+		addLevels := func(dst *[]row, lists []string, ifKnown bool, seen map[string]bool) {
+			for _, k := range lists {
+				if k == "" || seen[k] {
+					continue
+				}
+				seen[k] = true
+				*dst = append(*dst, row{Index: len(*dst), Key: k, Empty: slices.Contains(empty, k), IfKnown: ifKnown})
+			}
+		}
+		var seenFood, seenWater map[string]bool = map[string]bool{}, map[string]bool{}
+		addLevels(&v.FoodLevel, eff.Events.FoodLevel, false, seenFood)
+		addLevels(&v.FoodLevel, eff.Events.FoodLevelIfKnown, true, seenFood)
+		addLevels(&v.WaterLevel, eff.Events.WaterLevel, false, seenWater)
+		addLevels(&v.WaterLevel, eff.Events.WaterLevelIfKnown, true, seenWater)
 	}
-	v.FoodLevel = append(v.FoodLevel, blank(len(v.FoodLevel), blankRows)...)
-	for j, k := range water {
-		v.WaterLevel = append(v.WaterLevel, row{Index: j, Key: k})
+	for _, b := range blank(len(v.FoodLevel), blankRows) {
+		b.Placeholder = buttonExample
+		v.FoodLevel = append(v.FoodLevel, b)
 	}
-	v.WaterLevel = append(v.WaterLevel, blank(len(v.WaterLevel), blankRows)...)
+	for _, b := range blank(len(v.WaterLevel), blankRows) {
+		b.Placeholder = buttonExample
+		v.WaterLevel = append(v.WaterLevel, b)
+	}
 	return v
+}
+
+// sectionCountLabel - «N сопоставлений» в заголовке раздела редактора; пусто - сопоставлений нет.
+func sectionCountLabel(field string, p *profile.Profile) string {
+	n := 0
+	switch field {
+	case "on_off":
+		if p.OnOff != "" || p.Power != nil {
+			n = 1
+		}
+	case "default_program":
+		if p.DefaultProgram != "" {
+			n = 1
+		}
+	case "default_options":
+		n = len(p.DefaultOptions)
+	case "modes":
+		for _, m := range p.Modes {
+			if m.Programs != nil {
+				n += len(m.Programs)
+			} else {
+				n += len(m.Values)
+			}
+		}
+	case "ranges":
+		n = len(p.Ranges)
+	case "toggles":
+		n = len(p.Toggles)
+	case "color":
+		if c := p.Color; c != nil {
+			for _, v := range []string{c.Setting, c.Hue, c.Saturation, c.Temperature} {
+				if v != "" {
+					n++
+				}
+			}
+		}
+	case "properties":
+		n = len(p.Properties)
+	case "events":
+		if e := p.Events; e != nil {
+			n = len(e.Button) + len(e.FoodLevel) + len(e.FoodLevelIfKnown) + len(e.WaterLevel) + len(e.WaterLevelIfKnown)
+		}
+	case "tile":
+		n = len(p.Tile)
+	}
+	if n == 0 {
+		return ""
+	}
+	return count(n, "сопоставление", "сопоставления", "сопоставлений")
 }
 
 // conversionLabels - готовые пересчёты по-русски, в порядке списка.

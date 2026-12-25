@@ -479,19 +479,18 @@ func TestProfileBulk(t *testing.T) {
 		t.Fatalf("пустой список изменил профиль: %+v", p)
 	}
 
-	// Слишком длинное значение отклоняется целиком, профиль не меняется.
+	// Слишком длинное значение отклоняется на месте, профиль не меняется.
 	f.get("/devices/oven")
 	long := strings.Repeat("x", maxValue+1)
 	var body string
-	status, _, to = f.post("/devices/oven/profile/bulk", url.Values{
+	status, body, _ = f.post("/devices/oven/profile/bulk", url.Values{
 		"sections": {"default_program"}, "default_program": {long},
 	})
-	if status != http.StatusSeeOther || !strings.Contains(to, "#tab-map") {
-		t.Fatalf("длинное значение: %d %s", status, to)
+	if status != http.StatusBadRequest || !strings.Contains(body, "значение длиннее") {
+		t.Fatalf("длинное значение: %d", status)
 	}
-	_, body = f.get("/devices/oven")
-	if !strings.Contains(body, "значение длиннее") {
-		t.Fatalf("нет сообщения об отказе: %s", body)
+	if p := f.config().Devices["oven"].Profile; p == nil || len(p.Modes) != 1 || len(p.Toggles) != 2 {
+		t.Fatalf("длинное значение изменило профиль: %+v", p)
 	}
 
 	// Неизвестное умение в переключателях не мешает сохранить второй раздел.
@@ -505,6 +504,43 @@ func TestProfileBulk(t *testing.T) {
 	}
 	if p := f.config().Devices["oven"].Profile; p == nil || p.Toggles == nil || p.DefaultProgram != "Cooking.Oven.Program.HeatingMode.PizzaSetting" {
 		t.Fatalf("частичный bulk не сработал: %+v", p)
+	}
+}
+
+func TestProfileBulkPartialError(t *testing.T) {
+	f := newFixture(t, demoConfig)
+	f.writeUser(testPassword)
+	f.login()
+	f.get("/devices/oven")
+
+	form := url.Values{
+		"sections":        {"default_program,ranges"},
+		"default_program": {"Cooking.Oven.Program.HeatingMode.PizzaSetting"},
+		"r.0.instance":    {"brightness"}, "r.0.option": {"Cooking.Oven.Setting.Light.Cavity.001.Power"},
+		"r.0.min": {"abc"},
+	}
+	status, body, _ := f.post("/devices/oven/profile/bulk", form)
+	if status != http.StatusBadRequest {
+		t.Fatalf("частичная ошибка: %d", status)
+	}
+	p := f.config().Devices["oven"].Profile
+	if p == nil || p.DefaultProgram != "Cooking.Oven.Program.HeatingMode.PizzaSetting" {
+		t.Fatalf("сохранённый раздел потерян: %+v", p)
+	}
+	if len(p.Ranges) != 0 {
+		t.Fatalf("ошибочный раздел сохранён: %+v", p.Ranges)
+	}
+	if !strings.Contains(body, "не число") || !strings.Contains(body, "data-draft-state") {
+		t.Fatalf("нет ошибки раздела или введённых значений")
+	}
+	// Ошибка стоит в разделе ranges, а введённое число передано скрипту черновика.
+	start := strings.Index(body, `id="ranges"`)
+	end := strings.Index(body[start:], "</details>")
+	if start < 0 || end < 0 || !strings.Contains(body[start:start+end], "не число") {
+		t.Fatalf("ошибка не у раздела ranges")
+	}
+	if !strings.Contains(body, `"r.0.min":"abc"`) && !strings.Contains(body, `&#34;r.0.min&#34;:&#34;abc&#34;`) {
+		t.Fatalf("нет введённого значения ranges")
 	}
 }
 

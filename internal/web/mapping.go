@@ -12,6 +12,7 @@ import (
 	"hcgateway/internal/appliance"
 	"hcgateway/internal/config"
 	"hcgateway/internal/hcdevice"
+	"hcgateway/internal/i18n"
 	"hcgateway/internal/profile"
 )
 
@@ -171,36 +172,41 @@ func previewOf(next, cur []alice.DeviceInfo, raw string) *previewView {
 // probe отправляет прибору команду, как Алиса: probe - «instance|режим» для режимов,
 // «range|строка» для чисел (значение прибора - из поля probe_num_<строка>) и
 // «toggle|строка|вкл|выкл» для переключателей; строка - номер строки редактора,
-// настройка прибора берётся из полей формы этой строки.
+// настройка прибора берётся из полей формы этой строки. Скрипт редактора ждёт JSON
+// с коротким итогом для строки, форма без скрипта - сообщение и переход к разделу.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
 	form := r.PostForm
 	kind, rest, _ := strings.Cut(form.Get("probe"), "|")
 	var a alice.Action
-	var done string
+	var done, result string
 	to := "/devices/" + id + "#modes"
 	switch kind {
 	case "range":
 		to = "/devices/" + id + "#ranges"
 		instance := form.Get("r." + rest + ".instance")
 		if _, ok := profile.RangeUnits[instance]; !ok {
-			s.failed(w, r, sess, to, "Не выполнено: неизвестное умение.")
+			s.probeReply(w, r, sess, to, false, "Не выполнено: неизвестное умение.", "Ошибка: неизвестное умение")
 			return
 		}
 		raw := strings.TrimSpace(form.Get("probe_num_" + rest))
 		v, err := strconv.ParseFloat(strings.Replace(raw, ",", ".", 1), 64)
 		if err != nil {
-			s.failed(w, r, sess, to, "Не выполнено: "+strconv.Quote(raw)+" - не число.")
+			s.probeReply(w, r, sess, to, false, "Не выполнено: "+strconv.Quote(raw)+" - не число.", "Ошибка: "+strconv.Quote(raw)+" - не число")
 			return
 		}
 		a = alice.Action{Type: alice.CapRange, State: alice.ActionState{Instance: instance, Value: v}}
 		done = "Команда «" + nameOr(rangeInstanceNames, instance) + ": " + raw + "» выполнена."
+		result = "Отправлено: " + raw
+		if unit := i18n.Translate(langOf(w), unitNames[form.Get("r."+rest+".unit")]); unit != "" {
+			result += " " + unit
+		}
 	case "toggle":
 		to = "/devices/" + id + "#toggles"
 		row, on, ok := strings.Cut(rest, "|")
 		instance := form.Get("t." + row + ".instance")
 		if !ok || !slices.Contains(profile.ToggleInstances, instance) || (on != "true" && on != "false") {
-			s.failed(w, r, sess, to, "Не выполнено: неизвестное умение.")
+			s.probeReply(w, r, sess, to, false, "Не выполнено: неизвестное умение.", "Ошибка: неизвестное умение")
 			return
 		}
 		onOff := "выключено"
@@ -209,20 +215,40 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request, sess *session) {
 		}
 		a = alice.Action{Type: alice.CapToggle, State: alice.ActionState{Instance: instance, Value: on == "true"}}
 		done = "Команда «" + nameOr(toggleInstanceNames, instance) + ": " + onOff + "» выполнена."
+		result = "Отправлено: " + onOff
 	default:
 		instance, value := kind, rest
 		if !slices.Contains(profile.ModeInstances, instance) || !slices.Contains(profile.ModeValues, value) {
-			s.failed(w, r, sess, to, "Не выполнено: неверный режим.")
+			s.probeReply(w, r, sess, to, false, "Не выполнено: неверный режим.", "Ошибка: неверный режим")
 			return
 		}
 		a = alice.Action{Type: alice.CapMode, State: alice.ActionState{Instance: instance, Value: value}}
 		done = "Команда «" + nameOr(modeInstanceNames, instance) + ": " + nameOr(modeValueNames, value) + "» выполнена."
+		result = "Отправлено: " + nameOr(modeValueNames, value)
 	}
 	if code := s.gw.Service.Command(r.Context(), id, &a); code != "" {
-		s.failed(w, r, sess, to, "Не выполнено: "+errorTexts[code]+" ("+code+").")
+		s.probeReply(w, r, sess, to, false, "Не выполнено: "+errorTexts[code]+" ("+code+").", "Ошибка: "+code)
 		return
 	}
-	s.done(w, r, sess, to, done)
+	s.probeReply(w, r, sess, to, true, done, result)
+}
+
+// probeReply - итог проверки: скрипту редактора - JSON с короткой строкой для строки,
+// форме без скрипта - сообщение и переход к разделу.
+func (s *Server) probeReply(w http.ResponseWriter, r *http.Request, sess *session, to string, ok bool, flash, result string) {
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			OK   bool   `json:"ok"`
+			Text string `json:"text"`
+		}{ok, i18n.Translate(langOf(w), result)})
+		return
+	}
+	if ok {
+		s.done(w, r, sess, to, flash)
+	} else {
+		s.failed(w, r, sess, to, flash)
+	}
 }
 
 // copySources - другие приборы того же типа с собственными сопоставлениями: откуда можно

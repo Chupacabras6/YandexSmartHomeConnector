@@ -1,4 +1,4 @@
-{{define "head"}}<h3>{{.Title}}{{with .Origin}} <small>{{.}}</small>{{end}}</h3>{{with .Error}}<p class="err">{{.}}</p>{{end}}{{end}}
+{{define "sectionHead"}}<summary><h3><span data-section-title>{{.Title}}</span> <span class="section-meta">{{with .CountLabel}}<span class="section-count">{{.}}</span> {{end}}<span class="section-edits" data-section-edits hidden></span>{{with .Origin}} <span class="chip off section-origin">{{.}}</span>{{end}}</span></h3></summary>{{with .Error}}<p class="err">{{.}}</p>{{end}}{{end}}
 
 {{define "buttons"}}<p><button class="primary" name="op" value="save">Сохранить</button>{{if .Preview}} <button name="op" value="preview">Предпросмотр</button>{{end}}{{if .Overridden}} <button name="op" value="reset">{{.ResetLabel}}</button>{{end}}</p>{{end}}
 
@@ -8,88 +8,91 @@
 <datalist id="dl-settings" data-keys>{{range .Settings}}<option value="{{.Value}}"{{with .Label}} label="{{.}}"{{end}}{{with .Now}} data-now="{{.}}"{{end}}>{{end}}</datalist>
 <datalist id="dl-statuses" data-keys>{{range .Statuses}}<option value="{{.Value}}"{{with .Label}} label="{{.}}"{{end}}{{with .Now}} data-now="{{.}}"{{end}}>{{end}}</datalist>
 <datalist id="dl-events" data-keys>{{range .Events}}<option value="{{.Value}}"{{with .Label}} label="{{.}}"{{end}}{{with .Now}} data-now="{{.}}"{{end}}>{{end}}</datalist>
+<datalist id="dl-mode-keys" data-keys>{{range .ModeKeys}}<option value="{{.Value}}"{{with .Label}} label="{{.}}"{{end}}{{with .Now}} data-now="{{.}}"{{end}}>{{end}}</datalist>
 <datalist id="dl-units">{{range .Units}}<option value="{{.Value}}" label="{{.Label}}">{{end}}</datalist>
 
-{{with .Sections.yandex_type}}<section class="field" id="yandex_type">{{template "head" .}}
+{{with .Sections.yandex_type}}<details class="field editor-section" id="yandex_type"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <select name="yandex_type">{{template "opts" $e.YandexTypes}}</select>
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.on_off}}<section class="field" id="on_off">{{template "head" .}}
+{{with .Sections.on_off}}<details class="field editor-section" id="on_off"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <select name="on_off">{{template "opts" $e.OnOff}}</select>
 {{with $e.Power}}<fieldset><legend>Питание через свойство прибора</legend>
 <p class="muted"><span>{{if $e.LG}}«Включи» и «выключи» записывают в свойство значения «включить» и «выключить». {{else if $e.HomeConnect}}Без свойства питание - BSH.Common.Setting.PowerState. {{end}}</span>Если задано состояние, прибор включён, пока его значение не из списка «не работает». Если флаг разрешения равен false, «включи» получает REMOTE_CONTROL_DISABLED.</p>
-<label>Свойство <input name="power_setting" value="{{.Setting}}" list="dl-settings" size="40"><span class="hint" data-hint>{{.SettingHint}}</span>{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</label>
+<label>Свойство <input name="power_setting" value="{{.Setting}}" list="dl-settings" size="40"><span class="hint" data-hint>{{.SettingHint}}</span>{{if .SettingMissing}}<span class="muted">нет у прибора</span>{{end}}{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</label>
 <label>Включить <input name="power_on" value="{{.On}}" size="14"></label>
 <label>Выключить <input name="power_off" value="{{.Off}}" size="14"></label>
 <label>Состояние <input name="power_state" value="{{.State}}" list="dl-statuses" size="40"><span class="hint" data-hint>{{.StateHint}}</span></label>
 <label>Не работает, через запятую <input name="power_idle" value="{{.Idle}}" size="50"></label>
 <label>Флаг разрешения <input name="power_allowed" value="{{.Allowed}}" list="dl-statuses" size="40"><span class="hint" data-hint>{{.AllowedHint}}</span></label>
 </fieldset>{{end}}
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.default_program}}<section class="field" id="default_program">{{template "head" .}}
+{{with .Sections.default_program}}<details class="field editor-section" id="default_program"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Её запускает «включи», если программа не выбрана.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <select name="default_program">{{range $e.DefaultProgram}}<option value="{{.Value}}"{{with .Value}} title="{{.}}"{{end}}{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.default_options}}<section class="field" id="default_options">{{template "head" .}}
+{{with .Sections.default_options}}<details class="field editor-section" id="default_options"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Если их не задали голосом. Пусто - параметр не задан.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <div class="wrap"><table><tr><th>Параметр прибора</th><th>Значение</th></tr>
-{{range $e.Options}}<tr><td>{{if .Key}}<code>{{.Key}}</code>{{if .Missing}} <span class="muted">нет у прибора</span>{{end}}{{with .Hint}}<span class="hint">{{.}}</span>{{end}}<input type="hidden" name="o.{{.Index}}.k" value="{{.Key}}">{{else}}<input name="o.{{.Index}}.k" list="dl-numeric" placeholder="другой параметр" data-map><span class="hint" data-hint></span>{{end}}</td>
+{{range $e.Options}}<tr><td>{{if .Key}}<code>{{.Key}}</code>{{if .Missing}} <span class="muted">нет у прибора</span>{{end}}{{with .Hint}}<span class="hint">{{.}}</span>{{end}}<input type="hidden" name="o.{{.Index}}.k" value="{{.Key}}">{{else}}<input name="o.{{.Index}}.k" list="dl-numeric" placeholder="{{or .Placeholder "другой параметр"}}" data-map><span class="hint" data-hint></span>{{end}}</td>
 <td>{{if .Choices}}<select name="o.{{.Index}}.v">{{template "opts" .Choices}}</select>{{else}}<input name="o.{{.Index}}.v" value="{{.Value}}" placeholder="не задан">{{end}}</td></tr>{{end}}
 </table></div>
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.modes}}<section class="field" id="modes">{{template "head" .}}
+{{with .Sections.modes}}<details class="field editor-section" id="modes"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Один режим Алисы - одному варианту; «-» - Алиса его не видит.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
-{{range $e.Modes}}{{$m := .}}<fieldset><legend>Режим Алисы <select name="m.{{.Index}}.instance">{{template "opts" .Instances}}</select> выбирает {{.SourceLabel}}
-<label class="inline"><input type="checkbox" name="m.{{.Index}}.delete" value="1"> удалить режим</label></legend>
-<input type="hidden" name="m.{{.Index}}.source" value="{{.Source}}">
-<div class="wrap"><table><tr><th>Программа или значение прибора</th><th>Режим Алисы</th><th></th></tr>
-{{range .Rows}}<tr><td>{{if .Key}}<span title="{{.Key}}">{{.Label}}</span>{{if .Now}} <span class="chip run">сейчас</span>{{end}}{{if .Missing}} <span class="muted">нет у прибора</span>{{end}} <span class="hint">{{.Key}}</span><input type="hidden" name="m.{{$m.Index}}.k.{{.Index}}" value="{{.Key}}">{{else}}<input name="m.{{$m.Index}}.k.{{.Index}}"{{if eq $m.Source "programs"}} list="dl-programs"{{end}} placeholder="другое значение" data-map> <span class="muted">новый</span>{{end}}</td>
+{{range $e.Modes}}<datalist id="dl-mode-{{.Index}}" data-keys>{{range .KeyChoices}}<option value="{{.Value}}"{{with .Label}} label="{{.}}"{{end}}{{with .Now}} data-now="{{.}}"{{end}}>{{end}}</datalist>{{end}}
+<div class="wrap"><table class="modes-table"><thead><tr><th>Значение прибора</th><th>Режим Алисы</th><th></th></tr></thead>
+{{range $e.Modes}}{{$m := .}}<tbody data-mode="{{.Index}}">
+<tr class="mode-head"><th colspan="3"><span class="mode-title">Режим Алисы</span> <select name="m.{{.Index}}.instance">{{template "opts" .Instances}}</select> <span class="muted">{{.SourceLabel}}</span> <input type="hidden" name="m.{{.Index}}.source" value="{{.Source}}"> <label class="inline"><input type="checkbox" name="m.{{.Index}}.delete" value="1"> удалить режим</label></th></tr>
+{{range .Rows}}<tr><td>{{if .Key}}<span title="{{.Key}}">{{.Label}}</span>{{if .Now}} <span class="chip run">сейчас</span>{{end}}{{if .Missing}} <span class="muted">нет у прибора</span>{{end}} <span class="hint">{{.Key}}</span><input type="hidden" name="m.{{$m.Index}}.k.{{.Index}}" value="{{.Key}}">{{else}}<input name="m.{{$m.Index}}.k.{{.Index}}" list="dl-mode-{{$m.Index}}" placeholder="{{.Placeholder}}" data-map> <span class="muted">новый</span>{{end}}</td>
 <td><select name="m.{{$m.Index}}.v.{{.Index}}">{{template "opts" .Choices}}</select></td>
 <td>{{if and $e.ProbeAction .Probe $m.Instance}} <button formaction="{{$e.ProbeAction}}" name="probe" value="{{$m.Instance}}|{{.Probe}}" title="Отправить прибору ту же команду, что Алиса">Проверить</button>{{end}}{{if .Key}} <label class="inline"><input type="checkbox" name="m.{{$m.Index}}.k.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td></tr>{{end}}
+</tbody>{{end}}
 </table></div>
-{{if ne $m.Source "programs"}}<details><summary>Дополнительно</summary>
-<label>Запасная настройка <input name="m.{{$m.Index}}.fallback" value="{{$m.Fallback}}" data-map><span class="hint">если у прибора нет этой настройки или у неё нет значений</span></label>
-<label>Также значения <input name="m.{{$m.Index}}.also" value="{{$m.Also}}" data-map><span class="hint">другие значения прибора, через запятую: значение=режим</span></label>
+{{if $e.ModeExtras}}<details class="mode-extra"><summary>Дополнительно</summary>
+{{range $e.Modes}}{{if ne .Source "programs"}}<fieldset><legend><span class="mode-title">Режим Алисы</span> <span class="tech">{{.Instance}}</span></legend>
+<label>Запасная настройка <input name="m.{{.Index}}.fallback" value="{{.Fallback}}" data-map><span class="hint">если у прибора нет этой настройки или у неё нет значений</span></label>
+<label>Также значения <input name="m.{{.Index}}.also" value="{{.Also}}" data-map><span class="hint">другие значения прибора, через запятую: значение=режим</span></label>
+</fieldset>{{end}}{{end}}
 </details>{{end}}
-</fieldset>{{end}}
-<p>Новый режим Алисы: <select name="m.new.instance">{{template "opts" $e.NewModeInstances}}</select> выбирает <select name="m.new.source">{{template "opts" $e.NewModeSources}}</select></p>
-{{template "buttons" .}}</form></section>{{end}}
+<p>Новый режим Алисы: <select name="m.new.instance">{{template "opts" $e.NewModeInstances}}</select> выбирает <input name="m.new.k" list="dl-mode-keys" placeholder="{{$e.ModeExample}}" data-map> → <select name="m.new.v">{{template "opts" $e.NewModeValues}}</select></p>
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.ranges}}<section class="field" id="ranges">{{template "head" .}}
+{{with .Sections.ranges}}<details class="field editor-section" id="ranges"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Пустые «от», «до» и шаг берутся из описания прибора.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <div class="wrap"><table><tr><th>Число Алисы</th><th>Параметр прибора</th><th>Единица</th><th>От</th><th>До</th><th>Шаг</th><th></th>{{if $e.ProbeAction}}<th>Проверка</th>{{end}}</tr>
 {{range $e.Ranges}}<tr><td><select name="r.{{.Index}}.instance">{{template "opts" .Instances}}</select></td>
-<td><input name="r.{{.Index}}.option" value="{{.Option}}" list="dl-numeric" data-map><span class="hint" data-hint>{{.Hint}}</span>{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</td>
+<td><input name="r.{{.Index}}.option" value="{{.Option}}" list="dl-numeric" placeholder="{{.Placeholder}}" data-map><span class="hint" data-hint>{{.Hint}}</span>{{if .Missing}} <span class="muted">нет у прибора</span>{{end}}{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</td>
 <td><select name="r.{{.Index}}.unit">{{template "opts" .Units}}</select></td>
 <td><input name="r.{{.Index}}.min" value="{{.Min}}" inputmode="decimal" size="6"></td>
 <td><input name="r.{{.Index}}.max" value="{{.Max}}" inputmode="decimal" size="6"></td>
 <td><input name="r.{{.Index}}.precision" value="{{.Precision}}" inputmode="decimal" size="4"></td>
 <td>{{if .New}}<span class="muted">новый</span>{{else}}<label><input type="checkbox" name="r.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td>{{if $e.ProbeAction}}<td>{{if not .New}}<input name="probe_num_{{.Index}}" inputmode="decimal" size="5" placeholder="значение"> <button formaction="{{$e.ProbeAction}}" name="probe" value="range|{{.Index}}" title="Отправить прибору ту же команду, что Алиса">Проверить</button>{{end}}</td>{{end}}</tr>{{end}}
 </table></div>
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.toggles}}<section class="field" id="toggles">{{template "head" .}}
+{{with .Sections.toggles}}<details class="field editor-section" id="toggles"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Паузе настройка прибора не нужна, остальным - флаг или свойство со значениями «включено» и «выключено».</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <div class="wrap"><table><tr><th>Переключатель Алисы</th><th>Настройка прибора</th><th>Включено</th><th>Выключено</th><th></th>{{if $e.ProbeAction}}<th>Проверка</th>{{end}}</tr>
 {{range $e.Toggles}}<tr><td><select name="t.{{.Index}}.instance">{{template "opts" .Instances}}</select></td>
-<td><input name="t.{{.Index}}.setting" value="{{.Setting}}" list="dl-settings" placeholder="не нужна для pause" data-map><span class="hint" data-hint>{{.Hint}}</span>{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</td>
-<td><input name="t.{{.Index}}.on" value="{{.On}}" size="10" placeholder="true"></td>
-<td><input name="t.{{.Index}}.off" value="{{.Off}}" size="10" placeholder="false"></td>
+<td><input name="t.{{.Index}}.setting" value="{{.Setting}}" list="dl-settings" placeholder="не нужна для pause" data-map><span class="hint" data-hint>{{.Hint}}</span>{{if .Missing}} <span class="muted">нет у прибора</span>{{end}}{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</td>
+<td>{{if .Values}}<datalist id="dl-toggle-{{.Index}}">{{range .Values}}<option value="{{.}}">{{end}}</datalist>{{end}}<input name="t.{{.Index}}.on" value="{{.On}}" size="10" placeholder="true"{{if .Values}} list="dl-toggle-{{.Index}}"{{end}}></td>
+<td><input name="t.{{.Index}}.off" value="{{.Off}}" size="10" placeholder="false"{{if .Values}} list="dl-toggle-{{.Index}}"{{end}}></td>
 <td>{{if .New}}<span class="muted">новый</span>{{else}}<label><input type="checkbox" name="t.{{.Index}}.delete" value="1"> удалить</label>{{end}}</td>{{if $e.ProbeAction}}<td>{{if not .New}} <button formaction="{{$e.ProbeAction}}" name="probe" value="toggle|{{.Index}}|true" title="Отправить прибору ту же команду, что Алиса">вкл</button> <button formaction="{{$e.ProbeAction}}" name="probe" value="toggle|{{.Index}}|false" title="Отправить прибору ту же команду, что Алиса">выкл</button>{{end}}</td>{{end}}</tr>{{end}}
 </table></div>
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.color}}<section class="field" id="color">{{template "head" .}}
+{{with .Sections.color}}<details class="field editor-section" id="color"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Цвет лампы: оттенок и насыщенность, цветовая температура или оба. Пустые поля - умения «цвет» нет.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <label>Команда цвета <input name="color_setting" value="{{$e.Color.Setting}}" list="dl-settings" placeholder="colorControl.setColor" data-map> <span class="muted">получает оттенок и насыщенность</span><span class="hint" data-hint>{{$e.Color.SettingHint}}</span></label>
@@ -99,16 +102,15 @@
 <label>Цветовая температура <input name="color_temperature" value="{{$e.Color.Temperature}}" list="dl-settings" placeholder="colorTemperature.colorTemperature" data-map><span class="hint" data-hint>{{$e.Color.TemperatureHint}}</span></label>
 <label>От, K <input name="color_min_k" value="{{$e.Color.MinK}}" inputmode="numeric" size="6"></label>
 <label>До, K <input name="color_max_k" value="{{$e.Color.MaxK}}" inputmode="numeric" size="6"> <span class="muted">пусто - из описания прибора</span></label>
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.properties}}<section class="field" id="properties">{{template "head" .}}
+{{with .Sections.properties}}<details class="field editor-section" id="properties"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Что прибор сообщает Алисе: событие или число.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 {{range $e.Properties}}{{$pr := .}}<fieldset><legend><select name="p.{{.Index}}.kind">{{template "opts" .Kinds}}</select>
 {{if .New}}<span class="muted">новое свойство</span>{{else}}<label class="inline"><input type="checkbox" name="p.{{.Index}}.delete" value="1"> удалить</label>{{end}}</legend>
-{{with .Warn}}<p class="notice">{{.}}</p>{{end}}
 <div data-when="p.{{.Index}}.kind" data-is="float/* event/*"><label>Instance своего свойства <input name="p.{{.Index}}.instance" value="{{.Instance}}" maxlength="64" placeholder="например remaining_time"> <span class="muted">латинские строчные буквы, цифры, _ и .</span></label></div>
-<label>Состояние прибора <input name="p.{{.Index}}.status" value="{{.Status}}" list="dl-statuses" size="50" data-map><span class="hint" data-hint>{{.Hint}}</span></label>
+<label>Состояние прибора <input name="p.{{.Index}}.status" value="{{.Status}}" list="dl-statuses" size="50" data-map><span class="hint" data-hint>{{.Hint}}</span>{{with .Warn}}<span class="fit">{{.}}</span>{{end}}</label>
 {{with .Fit}}<p class="fit">{{.}}</p>{{end}}
 <div data-when="p.{{.Index}}.kind" data-prefix="float/">
 <label>Единица показания <input name="p.{{.Index}}.unit" value="{{.Unit}}" list="dl-units" maxlength="64" placeholder="без единицы"></label>
@@ -116,8 +118,8 @@
 <div data-when="p.{{.Index}}.convert" data-is="custom"><label class="inline">Множитель <input name="p.{{.Index}}.scale" value="{{.Scale}}" inputmode="decimal" size="8" placeholder="1"></label>
 <label class="inline">Слагаемое <input name="p.{{.Index}}.offset" value="{{.Offset}}" inputmode="decimal" size="8" placeholder="0"></label>
 <span class="muted">значение прибора × множитель + слагаемое, результат - до сотых</span></div>
-{{if .ShowVolume}}<div data-when="p.{{.Index}}.convert" data-is="weight_to_percent"><label class="inline">Объём чайника, л <input name="p.{{.Index}}.volume" value="{{.Volume}}" inputmode="decimal" size="8" placeholder="1,7"></label>
-<span class="muted">от 0,1 до 10; пусто - 1,7. Уровень воды = вес × 100 / (объём × 1000)</span></div>{{end}}
+<div data-when="p.{{.Index}}.convert" data-is="weight_to_percent"><label class="inline">Объём чайника, л <input name="p.{{.Index}}.volume" value="{{.Volume}}" inputmode="decimal" size="8" placeholder="1,7"></label>
+<span class="muted">от 0,1 до 10; пусто - 1,7. Уровень воды = вес × 100 / (объём × 1000)</span></div>
 <label class="inline">Минимум <input name="p.{{.Index}}.min" value="{{.Min}}" inputmode="decimal" size="8" placeholder="нет"></label>
 <label class="inline">Максимум <input name="p.{{.Index}}.max" value="{{.Max}}" inputmode="decimal" size="8" placeholder="нет"></label>
 <span class="muted">значение за границей прилипает к ней</span>
@@ -125,24 +127,25 @@
 </div>
 <div data-when="p.{{.Index}}.kind" data-prefix="event/">
 <datalist id="dl-ev-{{.Index}}">{{range .Events}}<option value="{{.Value}}" label="{{.Label}}">{{end}}</datalist>
+{{if .DataValues}}<datalist id="dl-pv-{{.Index}}">{{range .DataValues}}<option value="{{.}}">{{end}}</datalist>{{end}}
 <div class="wrap"><table><tr><th>Значение прибора</th><th>Значение события Алисы</th></tr>
-{{range .Rows}}<tr><td><input name="p.{{$pr.Index}}.k.{{.Index}}" value="{{.Key}}" size="40"></td><td><input name="p.{{$pr.Index}}.v.{{.Index}}" value="{{.Value}}" list="dl-ev-{{$pr.Index}}" maxlength="64" placeholder="-"></td></tr>{{end}}
+{{range .Rows}}<tr><td><input name="p.{{$pr.Index}}.k.{{.Index}}" value="{{.Key}}" size="40"{{if $pr.DataValues}} list="dl-pv-{{$pr.Index}}"{{end}} placeholder="{{.Placeholder}}"></td><td><input name="p.{{$pr.Index}}.v.{{.Index}}" value="{{.Value}}" list="dl-ev-{{$pr.Index}}" maxlength="64" placeholder="-"></td></tr>{{end}}
 </table></div></div></fieldset>{{end}}
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.events}}<section class="field" id="events">{{template "head" .}}
+{{with .Sections.events}}<details class="field editor-section" id="events"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">Прибор сообщает Алисе о своих событиях нажатием кнопки. Событие - имя, шаблон с * или переход состояние=значение. Свойство с тем же назначением в разделе «Свойства» главнее.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 <div class="wrap"><table><tr><th>Событие прибора</th><th>Нажатие кнопки</th></tr>
-{{range $e.Buttons}}<tr><td><input name="b.{{.Index}}.k" value="{{.Key}}" list="dl-events" size="50" data-map></td><td><select name="b.{{.Index}}.v">{{template "opts" .Choices}}</select></td></tr>{{end}}
+{{range $e.Buttons}}<tr><td><input name="b.{{.Index}}.k" value="{{.Key}}" list="dl-events" size="50" data-map placeholder="{{.Placeholder}}"></td><td><select name="b.{{.Index}}.v">{{template "opts" .Choices}}</select></td></tr>{{end}}
 </table></div>
 <p>События «заканчивается» сухого, например соль или зёрна: если есть хотя бы одно, «Уровень корма» (food_level) прибора - «низкий».</p>
-{{range $e.FoodLevel}}<input name="f.{{.Index}}" value="{{.Key}}" list="dl-events" size="50" data-map><br>{{end}}
+{{range $e.FoodLevel}}<div class="level-row"><input name="f.{{.Index}}" value="{{.Key}}" list="dl-events" size="50" data-map placeholder="{{.Placeholder}}">{{if .IfKnown}}<input type="hidden" name="f.{{.Index}}.ifknown" value="1">{{end}} <label class="inline"><input type="checkbox" name="f.{{.Index}}.empty" value="1"{{if .Empty}} checked{{end}}> уже нет</label></div>{{end}}
 <p>События «заканчивается» жидкости, например вода или ополаскиватель: если есть хотя бы одно, «Уровень воды» (water_level) прибора - «низкий».</p>
-{{range $e.WaterLevel}}<input name="w.{{.Index}}" value="{{.Key}}" list="dl-events" size="50" data-map><br>{{end}}
-{{template "buttons" .}}</form></section>{{end}}
+{{range $e.WaterLevel}}<div class="level-row"><input name="w.{{.Index}}" value="{{.Key}}" list="dl-events" size="50" data-map placeholder="{{.Placeholder}}">{{if .IfKnown}}<input type="hidden" name="w.{{.Index}}.ifknown" value="1">{{end}} <label class="inline"><input type="checkbox" name="w.{{.Index}}.empty" value="1"{{if .Empty}} checked{{end}}> уже нет</label></div>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 
-{{with .Sections.tile}}<section class="field" id="tile">{{template "head" .}}
+{{with .Sections.tile}}<details class="field editor-section" id="tile"{{if .Error}} open{{end}}>{{template "sectionHead" .}}
 <p class="muted">До трёх показаний под меткой состояния на плитке прибора. Если ничего не выбрано, шлюз выбирает сам: сработавшие события, показания, затем настройки включённого прибора. Алисе этот выбор не уходит.</p>
 <form method="post" action="{{.Action}}">{{template "keys" $e}}
 {{range $e.Tile}}<fieldset><legend>Показание {{.Number}}</legend>
@@ -151,5 +154,5 @@
 <label>Единица <input name="t.{{.Index}}.unit" value="{{.Unit}}" list="dl-units" maxlength="64" placeholder="без единицы"></label></div>
 <label>Подпись <input name="t.{{.Index}}.label" value="{{.Label}}" maxlength="32" placeholder="обычная"></label>
 </fieldset>{{end}}
-{{template "buttons" .}}</form></section>{{end}}
+{{template "buttons" .}}</form></details>{{end}}
 {{end}}

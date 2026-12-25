@@ -128,6 +128,45 @@ function bindSlug(input) {
   update();
 }
 
+// Раскрытые разделы редактора сопоставлений помнятся в браузере. Разделы с ошибкой
+// сервер открывает сам, а ссылка на раздел раскрывает его до перехода.
+const EDITOR_OPEN_KEY = "hcgateway-editor-open";
+
+function editorSectionNodes() {
+  return Array.from(document.querySelectorAll("#map-editor details.editor-section"));
+}
+
+function rememberEditorOpen() {
+  const ids = editorSectionNodes().filter((d) => d.open).map((d) => d.id);
+  try {
+    localStorage.setItem(EDITOR_OPEN_KEY, JSON.stringify(ids));
+  } catch {
+    // Без хранилища браузера разделы просто не запоминаются.
+  }
+}
+
+function bindEditorAccordion() {
+  const sections = editorSectionNodes();
+  if (sections.length === 0) {
+    return;
+  }
+  let saved = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(EDITOR_OPEN_KEY) || "[]");
+    if (Array.isArray(raw)) {
+      saved = raw.filter((id) => typeof id === "string");
+    }
+  } catch {
+    saved = [];
+  }
+  sections.forEach((section) => {
+    if (!section.open && saved.includes(section.id)) {
+      section.open = true;
+    }
+    section.addEventListener("toggle", rememberEditorOpen);
+  });
+}
+
 // Вкладки страницы прибора. Без скрипта ссылки вкладок ведут к разделам. Вкладка - в адресе
 // (#tab-…), поэтому обновление страницы её не сбрасывает. Адрес раздела (#modes) открывает
 // вкладку раздела; data-active и data-focus - вкладка и раздел страницы с ошибкой формы.
@@ -153,6 +192,7 @@ function bindTabs(nav) {
   const focus = nav.dataset.focus ? document.getElementById(nav.dataset.focus) : null;
   show(panelOf(target()) || panelOf(focus) || document.getElementById(nav.dataset.active || "") || panels[0]);
   if (!location.hash && focus) {
+    reveal(focus);
     focus.scrollIntoView();
   }
   links.forEach((a) => a.addEventListener("click", (e) => {
@@ -162,6 +202,7 @@ function bindTabs(nav) {
   }));
   window.addEventListener("hashchange", () => {
     const el = target();
+    reveal(el);
     const panel = panelOf(el);
     if (panel) {
       show(panel);
@@ -186,10 +227,15 @@ function target() {
 
 // Раздел из адреса виден: свёрнутые разделы вокруг него раскрываются.
 function reveal(el) {
+  let opened = false;
   for (let p = el; p; p = p.parentElement) {
-    if (p.tagName === "DETAILS") {
+    if (p.tagName === "DETAILS" && !p.open) {
       p.open = true;
+      opened = true;
     }
+  }
+  if (opened) {
+    rememberEditorOpen();
   }
 }
 
@@ -357,7 +403,11 @@ function bindLive(live) {
       el.hidden = n === 0;
       el.querySelector("[data-count]").textContent = n;
     });
-    fill(document.getElementById("mappings"), s.mappings, "", 6, mapCells);
+    const mappings = document.getElementById("mappings");
+    fill(mappings, s.mappings, "", 6, mapCells);
+    groupMappingRows(mappings);
+    filterMappings();
+    syncMappingDraft();
     fill(document.getElementById("history"), s.history, tr("Изменений пока не было."), 4, (row, h) => {
       cell(row, h.time);
       cell(row, h.kind);
@@ -470,6 +520,135 @@ function bindSwitch(form) {
   });
 }
 
+// Быстрые команды плитки: кнопка открывает модальную панель с режимом и числом. Панель
+// открывается нажатием и фокусом с клавиатуры, закрывается Escape или крестиком и возвращает
+// фокус на кнопку. Tab не выходит из открытой панели. Каждая команда уходит тем же POST,
+// что кнопки на странице прибора, и печатает ответ рядом с собой.
+function bindQuickPanel(trigger) {
+  const dialog = document.getElementById(trigger.getAttribute("aria-controls") || "");
+  if (!dialog || !dialog.showModal || !dialog.close) {
+    return;
+  }
+  const closeButton = dialog.querySelector("[data-quick-close]");
+  const control = dialog.querySelector('select[name="value"], input[name="value"]');
+  let skipFocus = false;
+  const focusable = () => Array.from(dialog.querySelectorAll("a[href], button, input, select, textarea, [tabindex]")).filter((el) =>
+    !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0);
+  const close = () => {
+    if (!dialog.open) {
+      return;
+    }
+    skipFocus = true;
+    dialog.close();
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.focus({ preventScroll: true });
+    // Возврат фокуса браузер завершает отдельной задачей; окно ожидания не даёт панели
+    // открыться заново из-за этого же фокуса.
+    setTimeout(() => { skipFocus = false; }, 0);
+  };
+  const open = () => {
+    if (dialog.open) {
+      return;
+    }
+    dialog.showModal();
+    trigger.setAttribute("aria-expanded", "true");
+    const target = control || closeButton || dialog;
+    if (target && target.focus) {
+      target.focus({ preventScroll: true });
+    }
+  };
+  trigger.addEventListener("click", open);
+  // Фокус тоже открывает панель, в том числе после Tab с клавиатуры. Возврат фокуса
+  // после закрытия панель заново не открывает: skipFocus стоит на время возврата.
+  trigger.addEventListener("focus", () => {
+    if (!skipFocus) {
+      open();
+    }
+  });
+  if (closeButton) {
+    closeButton.addEventListener("click", close);
+  }
+  dialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    close();
+  });
+  dialog.addEventListener("close", () => {
+    trigger.setAttribute("aria-expanded", "false");
+  });
+  dialog.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key !== "Tab") {
+      return;
+    }
+    const items = focusable();
+    if (!items.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const cur = document.activeElement;
+    if (e.shiftKey) {
+      if (cur === first || !dialog.contains(cur)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (cur === last || !dialog.contains(cur)) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+  dialog.querySelectorAll("form[data-quick-command]").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      // Общий обработчик форм (bindForms) не нужен: страница не уходит и черновик не теряется.
+      e.stopPropagation();
+      if (form.dataset.busy) {
+        return;
+      }
+      const send = form.querySelector('button[type="submit"]') || form.querySelector("button");
+      const result = form.querySelector("[data-quick-result]");
+      if (!send) {
+        return;
+      }
+      form.dataset.busy = "1";
+      send.disabled = true;
+      if (result) {
+        result.hidden = false;
+        result.className = "quick-result pending";
+        result.textContent = tr("Отправка…");
+      }
+      let ok = false;
+      let text = "";
+      try {
+        const resp = await fetch(form.action, {
+          method: "POST",
+          body: new URLSearchParams(new FormData(form)),
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          ok = Boolean(data && data.ok);
+          text = data && typeof data.text === "string" ? data.text : "";
+        }
+      } catch {
+        text = "";
+      }
+      if (result) {
+        result.className = "quick-result " + (ok ? "ok" : "err");
+        result.textContent = text || tr(ok ? "Команда выполнена." : "Не выполнено: шлюз не ответил.");
+      }
+      send.disabled = false;
+      delete form.dataset.busy;
+    });
+  });
+}
+
 // updateRoomOff показывает групповую кнопку, только когда в комнате есть что выключить.
 function updateRoomOff(room) {
   const off = room.querySelector(":scope > .room-head form[data-room-off]");
@@ -536,10 +715,88 @@ function updateAttention(bar, rows) {
   bar.hidden = !filter && parts.length === 0;
 }
 
-// Фильтр сводки сопоставлений: поиск по тексту строки и фильтр по разделу.
+// Текст строки сводки для поиска: видимые ячейки на языке страницы, полный ключ, вид
+// умения и instance. Пометки черновика и кнопка копирования в поиск не входят.
+function mappingSearch(row) {
+  const parts = [];
+  const last = row.cells.length - 1;
+  Array.from(row.cells).forEach((td, i) => {
+    if (i === last) {
+      return;
+    }
+    const copy = td.cloneNode(true);
+    copy.querySelectorAll(".draft-will, .map-copy").forEach((node) => node.remove());
+    parts.push(copy.textContent);
+  });
+  ["key", "kind", "instance", "section"].forEach((field) => {
+    if (row.dataset[field]) {
+      parts.push(row.dataset[field]);
+    }
+  });
+  return parts.join(" ").toLocaleLowerCase();
+}
+
+function clearMappingMarks(tbody) {
+  const marks = tbody.querySelectorAll("mark");
+  if (!marks.length) {
+    return;
+  }
+  marks.forEach((mark) => mark.replaceWith(document.createTextNode(mark.textContent)));
+  tbody.querySelectorAll("tr[data-section]").forEach((row) => row.normalize());
+}
+
+function highlightMappingRow(row, query) {
+  if (!query) {
+    return;
+  }
+  const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  const last = row.cells.length - 1;
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest("button, a, .draft-will")) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      const cell = parent.closest("td");
+      if (!cell || Array.from(row.cells).indexOf(cell) === last) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return node.nodeValue.toLocaleLowerCase().includes(query) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) {
+    nodes.push(walker.currentNode);
+  }
+  nodes.forEach((node) => {
+    const text = node.nodeValue;
+    const part = document.createDocumentFragment();
+    let lastIndex = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > lastIndex) {
+        part.append(document.createTextNode(text.slice(lastIndex, m.index)));
+      }
+      const mark = document.createElement("mark");
+      mark.textContent = m[0];
+      part.append(mark);
+      lastIndex = re.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      part.append(document.createTextNode(text.slice(lastIndex)));
+    }
+    node.replaceWith(part);
+  });
+}
+
+// Фильтр сводки сопоставлений: поиск по полному ключу, короткому имени, умению, instance
+// и значению, плюс фильтр по разделу. Заголовки групп показывают число найденных,
+// а после обновления по потоку состояния фильтр применяется заново.
 function filterMappings() {
   const searchInput = document.querySelector("[data-mapping-search]");
   const sectionSelect = document.querySelector("[data-mapping-section]");
+  const resetBtn = document.querySelector("[data-mapping-reset]");
+  const emptyEl = document.querySelector("[data-mapping-empty]");
   const tbody = document.getElementById("mappings");
   const countEl = document.querySelector("[data-mapping-count]");
   if (!searchInput || !sectionSelect || !tbody) {
@@ -547,20 +804,89 @@ function filterMappings() {
   }
   const query = searchInput.value.trim().toLocaleLowerCase();
   const section = sectionSelect.value;
-  let shown = 0;
-  const total = tbody.querySelectorAll("tr").length;
-  tbody.querySelectorAll("tr").forEach((row) => {
+  const active = Boolean(query || section);
+  const rows = Array.from(tbody.querySelectorAll("tr[data-section]"));
+  clearMappingMarks(tbody);
+
+  const totals = new Map();
+  rows.forEach((row) => {
     const rowSection = row.dataset.section || "";
-    const rowText = row.textContent.toLocaleLowerCase();
-    const match = (!query || rowText.includes(query)) && (!section || rowSection === section);
+    totals.set(rowSection, (totals.get(rowSection) || 0) + 1);
+  });
+  Array.from(sectionSelect.options).forEach((opt) => {
+    if (!opt.value) {
+      return;
+    }
+    if (opt.dataset.base === undefined) {
+      opt.dataset.base = opt.textContent;
+    }
+    opt.textContent = opt.dataset.base + " (" + (totals.get(opt.value) || 0) + ")";
+  });
+
+  const stats = new Map();
+  let shown = 0;
+  rows.forEach((row) => {
+    const rowSection = row.dataset.section || "";
+    const match = (!section || rowSection === section) && (!query || mappingSearch(row).includes(query));
     row.hidden = !match;
+    const st = stats.get(rowSection) || { shown: 0, total: 0 };
+    st.total++;
     if (match) {
+      st.shown++;
       shown++;
+      highlightMappingRow(row, query);
+    }
+    stats.set(rowSection, st);
+  });
+  tbody.querySelectorAll("tr.map-group").forEach((group) => {
+    const st = stats.get(group.dataset.group || "") || { shown: 0, total: 0 };
+    group.hidden = st.shown === 0;
+    const count = group.querySelector("[data-group-count]");
+    if (count) {
+      count.textContent = query ? trf("%s из %s строк", st.shown, st.total) : String(st.total);
     }
   });
   if (countEl) {
-    countEl.textContent = shown === total ? "" : trf("Найдено: %s из %s", shown, total);
+    countEl.textContent = active ? trf("Найдено: %s из %s", shown, rows.length) : "";
   }
+  if (resetBtn) {
+    resetBtn.hidden = !active;
+  }
+  if (emptyEl) {
+    emptyEl.hidden = !active || shown !== 0;
+  }
+}
+
+// Группы сводки после потока состояния: строки приходят плоским списком, заголовок
+// раздела и число строк в нём собираются из полей mapRow.
+function groupMappingRows(tbody) {
+  if (!tbody) {
+    return;
+  }
+  const rows = Array.from(tbody.querySelectorAll("tr[data-section]"));
+  const totals = new Map();
+  rows.forEach((row) => {
+    const section = row.dataset.section || "";
+    totals.set(section, (totals.get(section) || 0) + 1);
+  });
+  let previous = null;
+  rows.forEach((row) => {
+    const section = row.dataset.section || "";
+    if (section === previous) {
+      return;
+    }
+    previous = section;
+    const group = document.createElement("tr");
+    group.className = "map-group";
+    group.dataset.group = section;
+    const head = document.createElement("th");
+    head.colSpan = 6;
+    head.append(span("map-group-title", row.dataset.groupTitle || section), " ",
+      span("map-group-count", String(totals.get(section) || 0)));
+    head.querySelector(".map-group-count").dataset.groupCount = "";
+    group.append(head);
+    row.before(group);
+  });
 }
 
 // Фильтр складывается с серверным фильтром «требует внимания»: прибор должен пройти оба.
@@ -821,8 +1147,17 @@ function bindResult(p) {
   });
 }
 
-// mapCells - строка сводки сопоставлений: как в шаблоне страницы прибора.
+// mapCells - строка сводки сопоставлений: как в шаблоне страницы прибора. Служебные поля
+// нужны поиску, переходу «Изменить» и пометкам черновика.
 function mapCells(row, m) {
+  row.dataset.section = m.section || "";
+  if (m.key) {
+    row.dataset.key = m.key;
+  }
+  row.dataset.kind = m.kind || "";
+  row.dataset.instance = m.instance || "";
+  row.dataset.target = m.target || "";
+  row.dataset.groupTitle = m.section_title || "";
   if (m.program) {
     cell(row, tr("программа прибора"));
   } else {
@@ -831,6 +1166,15 @@ function mapCells(row, m) {
     if (m.note) {
       name.append(" ", span("muted", m.note));
     }
+    const key = span("map-key", "");
+    key.append(span("tech map-key-text", m.key));
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "ghost map-copy";
+    copy.dataset.copyKey = "";
+    copy.textContent = tr("Копировать имя");
+    key.append(" ", copy);
+    name.append(key);
   }
   cell(row, m.now || "-");
   cell(row, m.convert || "-");
@@ -857,42 +1201,169 @@ function prefill(section) {
   }
 }
 
-// «Изменить» в сводке: после перехода к разделу подсветить строку редактора с этим ключом.
+// mappingTarget - точный узел редактора по data-target строки сводки: m:0, r:1, t:0, p:2,
+// event:<ключ>, food:<ключ>, water:<ключ> или controls:<имена полей>. base - состояние
+// сохранённого поля: по нему находят событие, даже если его ключ уже правят в черновике.
+function mappingTarget(section, target, base) {
+  const root = document.getElementById(section);
+  if (!root || !target) {
+    return null;
+  }
+  const all = (node) => Array.from(node.querySelectorAll("input, select, textarea"));
+  const field = (name) => root.querySelector('input[name="' + name + '"], select[name="' + name + '"]');
+  const eventRow = (re, key, selector) => {
+    const input = Array.from(root.querySelectorAll("input")).find((el) =>
+      re.test(el.name) && (el.value === key || (base && base(el) === key)));
+    if (!input) {
+      return null;
+    }
+    const row = input.closest(selector) || input;
+    return { root: row, focus: row, control: input, controls: all(row) };
+  };
+  if (target.startsWith("m:")) {
+    const select = field("m." + target.slice(2) + ".instance");
+    const box = select && (select.closest("tbody[data-mode]") || select.closest("fieldset"));
+    return box ? { root: box, focus: box.querySelector("tr.mode-head") || box, control: select, controls: all(box) } : null;
+  }
+  if (target.startsWith("r:")) {
+    const input = field("r." + target.slice(2) + ".option");
+    const row = input && input.closest("tr");
+    return row ? { root: row, focus: row, control: input, controls: all(row) } : null;
+  }
+  if (target.startsWith("t:")) {
+    const input = field("t." + target.slice(2) + ".setting");
+    const row = input && input.closest("tr");
+    return row ? { root: row, focus: row, control: input, controls: all(row) } : null;
+  }
+  if (target.startsWith("p:")) {
+    const n = target.slice(2);
+    const select = field("p." + n + ".kind");
+    const box = select && select.closest("fieldset");
+    return box ? { root: box, focus: box, control: field("p." + n + ".status") || select, controls: all(box) } : null;
+  }
+  if (target.startsWith("event:")) {
+    return eventRow(/^b\.\d+\.k$/, target.slice(6), "tr");
+  }
+  if (target.startsWith("food:")) {
+    return eventRow(/^f\.\d+$/, target.slice(5), ".level-row");
+  }
+  if (target.startsWith("water:")) {
+    return eventRow(/^w\.\d+$/, target.slice(6), ".level-row");
+  }
+  if (target.startsWith("controls:")) {
+    const names = target.slice(9).trim().split(/\s+/).filter(Boolean);
+    const found = names.map(field).filter(Boolean);
+    if (!found.length) {
+      return null;
+    }
+    const first = found[0];
+    const focus = first.closest("label") || first.closest("tr") || first.closest("fieldset") || first;
+    const box = first.closest("fieldset") || first.closest("tr") || first.closest("label") || first;
+    return { root: box, focus, control: first, controls: found };
+  }
+  return null;
+}
+
+// «Изменить» в сводке: после перехода к разделу подсветить точное поле редактора, а у
+// строки с полным ключом - скопировать ключ в буфер обмена.
 function bindMappingJump() {
   const tbody = document.getElementById("mappings");
   if (!tbody) {
     return;
   }
   tbody.addEventListener("click", (e) => {
+    const copy = e.target.closest("[data-copy-key]");
+    if (copy) {
+      const row = copy.closest("tr");
+      const key = row && row.dataset.key;
+      if (!key) {
+        return;
+      }
+      const keyEl = row.querySelector(".map-key-text");
+      copyTextFeedback(copy, key, () => {
+        if (!keyEl) {
+          return;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(keyEl);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }, tr("Копировать имя"));
+      return;
+    }
     const a = e.target.closest("a");
     if (!a) {
       return;
     }
     const row = a.closest("tr");
-    const key = row && row.dataset.key;
+    const key = (row && row.dataset.key) || "";
     const section = row && row.dataset.section;
-    if (!key || !section) {
+    const target = (row && row.dataset.target) || "";
+    if (!section || (!key && !target)) {
       return;
     }
-    setTimeout(() => focusMappingRow(section, key), 60);
+    setTimeout(() => focusMappingRow(section, key, target), 60);
   });
 }
 
-function focusMappingRow(section, key) {
+// controlSurface - видимый элемент, через который владелец меняет поле. Поле с подсказками
+// прячется за списком «другое…», и фокус уходит на этот список.
+function controlSurface(el) {
+  if (!el) {
+    return null;
+  }
+  if (!el.hidden && el.getClientRects().length > 0) {
+    return el;
+  }
+  const prev = el.previousElementSibling;
+  if (prev && prev.tagName === "SELECT" && Array.from(prev.options).some((o) => o.value === "\u0000other")) {
+    return prev;
+  }
+  return null;
+}
+
+function focusMappingRow(section, key, target) {
   const el = document.getElementById(section);
   if (!el) {
     return;
   }
   reveal(el);
-  const input = Array.from(el.querySelectorAll("input, select, textarea")).find((i) => i.value === key);
-  if (!input) {
+  const info = mappingTarget(section, target, mappingDraft ? mappingDraft.base : null);
+  let node = info ? info.focus : null;
+  let control = info ? info.control : null;
+  if (!node && key) {
+    const input = Array.from(el.querySelectorAll("input, select, textarea")).find((i) => i.value === key);
+    if (input) {
+      node = input.closest("tr") || input.closest("label") || input;
+      control = input;
+    }
+  }
+  if (!node) {
     return;
   }
-  const target = input.closest("tr") || input.closest("label") || input;
-  target.scrollIntoView({ block: "center" });
-  target.classList.add("row-focus");
-  clearTimeout(target._focusTimer);
-  target._focusTimer = setTimeout(() => target.classList.remove("row-focus"), 2000);
+  document.querySelectorAll(".row-focus").forEach((el) => {
+    clearTimeout(el._focusTimer);
+    el.classList.remove("row-focus");
+  });
+  node.scrollIntoView({ block: "center" });
+  node.classList.add("row-focus");
+  node._focusTimer = setTimeout(() => node.classList.remove("row-focus"), 2000);
+  const direct = controlSurface(control);
+  if (direct && !direct.disabled) {
+    direct.focus({ preventScroll: true });
+    return;
+  }
+  const inner = node.matches('a[href], button, input, select, textarea, summary') ? node :
+    node.querySelector('input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), a[href], summary');
+  if (inner && inner.getClientRects().length > 0) {
+    inner.focus({ preventScroll: true });
+    return;
+  }
+  if (!node.matches('[tabindex]')) {
+    node.tabIndex = -1;
+  }
+  node.focus({ preventScroll: true });
 }
 
 // Таблицы с заголовком из трёх и более колонок на узком экране - карточки: у каждой ячейки
@@ -914,8 +1385,23 @@ function bindCards(table) {
   });
 }
 
-// Кнопка «Скопировать» у адреса или секрета. Без https браузер не даёт доступа к буферу
-// обмена: тогда текст выделяется, и владелец копирует его сам.
+// Общий результат копирования: сообщение на кнопке и возврат её подписи через 3 секунды.
+// Без https браузер не даёт доступа к буферу обмена: тогда текст выделяется, и владелец
+// копирует его сам.
+async function copyTextFeedback(button, text, select, restore) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = tr("Скопировано");
+  } catch {
+    select();
+    button.textContent = tr("Выделено, скопируйте");
+  }
+  setTimeout(() => {
+    button.textContent = restore;
+  }, 3000);
+}
+
+// Кнопка «Скопировать» у адреса или секрета.
 function bindCopy(el) {
   const button = document.createElement("button");
   button.type = "button";
@@ -931,16 +1417,9 @@ function bindCopy(el) {
     sel.removeAllRanges();
     sel.addRange(range);
   };
-  button.addEventListener("click", async () => {
+  button.addEventListener("click", () => {
     const text = el.tagName === "INPUT" ? el.value : el.textContent;
-    try {
-      await navigator.clipboard.writeText(text);
-      button.textContent = tr("Скопировано");
-    } catch {
-      select();
-      button.textContent = tr("Выделено, скопируйте");
-    }
-    setTimeout(() => { button.textContent = tr("Скопировать"); }, 3000);
+    copyTextFeedback(button, text, select, tr("Скопировать"));
   });
   el.after(" ", button);
 }
@@ -981,6 +1460,50 @@ function bindGenerate(p) {
   });
 }
 
+// «Проверить» у строки редактора отправляет прибору команду Алисы и показывает короткий
+// ответ рядом с кнопкой. Черновик остаётся на странице, путь команды прежний.
+async function runProbe(form, button) {
+  const row = button.closest("tr");
+  const host = button.closest("td") || row;
+  if (!row || !host) {
+    return;
+  }
+  row.querySelectorAll(".test-result").forEach((node) => node.remove());
+  const result = span("test-result pending", tr("Проверка…"));
+  result.setAttribute("role", "status");
+  result.setAttribute("aria-live", "polite");
+  host.append(result);
+  const body = new URLSearchParams();
+  for (const [name, value] of new FormData(form)) {
+    if (typeof value === "string") {
+      body.append(name, value);
+    }
+  }
+  if (button.name) {
+    body.append(button.name, button.value);
+  }
+  button.disabled = true;
+  try {
+    const resp = await fetch(button.formAction || button.getAttribute("formaction") || form.action, {
+      method: "POST",
+      body,
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    const payload = await resp.json();
+    if (!payload || typeof payload.text !== "string") {
+      throw new Error("status");
+    }
+    result.className = "test-result " + (payload.ok ? "ok" : "err");
+    result.textContent = payload.text;
+  } catch {
+    result.className = "test-result err";
+    result.textContent = tr("Ошибка: шлюз не ответил");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // Несохранённые правки. Форма с правкой помечает свой раздел; уход со страницы - ссылкой
 // или кнопкой другой формы - браузер переспрашивает. Пока форма отправляется, её кнопки
 // заняты, а на нажатой написано «Подождите…»: второе нажатие не отправит её ещё раз.
@@ -1001,23 +1524,52 @@ function bindForms() {
     form.addEventListener("input", mark);
     form.addEventListener("change", mark);
   });
-  bindDraftBar(dirty, () => { leaving = true; });
+  const draft = bindDraftBar(dirty, () => { leaving = true; });
+  mappingDraft = draft || null;
+  syncMappingDraft();
+  let bypassConfirmFor = null;
   document.addEventListener("submit", (e) => {
     const form = e.target;
+    const submitter = e.submitter;
+    if (submitter && submitter.hasAttribute("formaction")) {
+      e.preventDefault();
+      runProbe(form, submitter);
+      return;
+    }
     if (form.dataset.busy) {
       e.preventDefault();
       return;
     }
-    // «Проверить» отправляет форму режимов на другой адрес: её правка не сохраняется.
-    const saves = form.method === "post" && !(e.submitter && e.submitter.hasAttribute("formaction"));
-    const lost = Array.from(dirty).some((f) => f !== form || !saves);
-    if (lost && !window.confirm(tr("На странице есть несохранённые правки. Уйти без них?"))) {
+    const sectionSave = !(submitter && submitter.hasAttribute("formaction")) &&
+      ((submitter && submitter.name === "op" && submitter.value === "save") ||
+        (!submitter && form.closest("#map-editor") !== null));
+    // После выбора «Только раздел» форма отправляется без повторного вопроса.
+    const skipChoice = bypassConfirmFor === form;
+    if (draft && draft.hasOther(form) && sectionSave && !skipChoice) {
       e.preventDefault();
+      draft.askSaveChoice(form, (choice) => {
+        if (choice === "all") {
+          draft.saveAll();
+          return;
+        }
+        if (choice === "only") {
+          bypassConfirmFor = form;
+          form.requestSubmit(submitter || undefined);
+        }
+      });
       return;
     }
+    // «Проверить» отправляет форму режимов на другой адрес: её правка не сохраняется.
+    const saves = form.method === "post" && !(e.submitter && e.submitter.hasAttribute("formaction"));
+    const lost = skipChoice ? false : Array.from(dirty).some((f) => f !== form || !saves);
+    if (lost && !window.confirm(tr("На странице есть несохранённые правки. Уйти без них?"))) {
+      e.preventDefault();
+      bypassConfirmFor = null;
+      return;
+    }
+    bypassConfirmFor = null;
     leaving = true;
     form.dataset.busy = "1";
-    const submitter = e.submitter;
     // Кнопки отключаются после того, как браузер собрал форму: иначе он не отправит
     // значение нажатой кнопки.
     setTimeout(() => {
@@ -1053,58 +1605,381 @@ function bindForms() {
   });
 }
 
-// Черновик вкладки «Сопоставления»: несохранённые правки копятся в браузере, «Сохранить всё»
-// отправляет их одним запросом, «Отменить все правки» возвращает поля к последним сохранённым.
-// Черновик живёт только в браузере и пропадает при перезагрузке страницы.
+// Черновик вкладки «Сопоставления»: правки копятся в браузере, «Сохранить всё» отправляет
+// их одним запросом, «Отменить все правки» возвращает поля к последним сохранённым.
+// Черновик живёт только в браузере и пропадает при перезагрузке страницы. При ошибке
+// сохранения сервер показывает введённые значения, а базой для сравнения служит скрытый
+// редактор последних сохранённых значений.
 function bindDraftBar(dirty, markLeaving) {
   const editor = document.querySelector("#map-editor");
   const bar = document.querySelector("#map-draft");
   if (!editor || !bar) {
-    return;
+    return null;
   }
-  const forms = Array.from(editor.querySelectorAll("section.field > form"));
-  const controls = (form) => Array.from(form.querySelectorAll("input,select,textarea"));
-  const stateOf = (el) => (el.type === "checkbox" || el.type === "radio" ? el.checked : el.value);
-  const baseline = new Map();
-  forms.forEach((form) => baseline.set(form, controls(form).map(stateOf)));
-  const draft = new Set();
+  const forms = Array.from(editor.querySelectorAll("form")).filter((form) =>
+    form.parentElement && form.parentElement.matches("details.editor-section, section.field"));
+  const chips = bar.querySelector("[data-draft-chips]");
+  const countEl = bar.querySelector("[data-draft-count]");
+  const isEnglish = (document.documentElement.lang || "ru").slice(0, 2).toLowerCase() === "en";
+  const sectionForms = [tr("раздел"), tr("раздела"), tr("разделов")];
+  const editForms = [tr("правка"), tr("правки"), tr("правок")];
+  const sectionOf = (form) => form.closest("details.editor-section, section.field") || form.closest("section");
   const titleOf = (form) => {
-    const section = form.closest("section");
-    const head = section && section.querySelector("h3");
+    const section = sectionOf(form);
+    const title = section && section.querySelector("[data-section-title]");
+    const head = title || (section && section.querySelector("h3"));
     return head ? head.textContent.trim() : "";
   };
-  const update = () => {
-    bar.hidden = draft.size === 0;
-    if (draft.size === 0) {
+  const pluralRu = (n, forms) => {
+    const d = n % 10;
+    const h = n % 100;
+    if (d === 1 && h !== 11) {
+      return forms[0];
+    }
+    if (d >= 2 && d <= 4 && (h < 10 || h >= 20)) {
+      return forms[1];
+    }
+    return forms[2];
+  };
+  const plural = (n, forms) => {
+    if (isEnglish) {
+      return n === 1 ? forms[0] : forms[1];
+    }
+    return pluralRu(n, forms);
+  };
+  const isCheck = (el) => el.type === "checkbox" || el.type === "radio";
+  const stateOf = (el) => (isCheck(el) ? (el.checked ? "1" : "0") : el.value);
+  const defaultState = (el) => (isCheck(el) ? "0" : "");
+  const allControls = (form) => Array.from(form.querySelectorAll("input,select,textarea"))
+    .filter((el) => el.name && el.name !== "csrf" && el.name !== "version");
+  const trackedControls = (form) => allControls(form).filter((el) =>
+    el.type !== "hidden" && !el.disabled && !el.name.startsWith("probe"));
+
+  // Базовое состояние: скрытый редактор сохранённого (если сервер вернул черновик) или
+  // поля страницы при открытии. Для добавленных строк и полей база - пустое значение.
+  const savedTemplate = document.getElementById("map-draft-saved");
+  const savedContent = savedTemplate ? savedTemplate.content : null;
+  const savedStates = new Map();
+  if (savedContent) {
+    savedContent.querySelectorAll("input,select,textarea").forEach((el) => {
+      if (el.name && el.name !== "csrf" && el.name !== "version" && !savedStates.has(el.name)) {
+        savedStates.set(el.name, stateOf(el));
+      }
+    });
+  }
+  const initialStates = new Map();
+  if (!savedContent) {
+    forms.forEach((form) => allControls(form).forEach((el) => {
+      if (!initialStates.has(el.name)) {
+        initialStates.set(el.name, stateOf(el));
+      }
+    }));
+  }
+  const baseOf = (el) => {
+    if (savedContent) {
+      return savedStates.has(el.name) ? savedStates.get(el.name) : defaultState(el);
+    }
+    return initialStates.has(el.name) ? initialStates.get(el.name) : defaultState(el);
+  };
+
+  // Вариант выбора из input[list] живёт отдельным списком bindChoices; значение поля -
+  // всегда исходный input.
+  const wrapperOf = (input) => {
+    const prev = input.previousElementSibling;
+    if (!(prev && prev.tagName === "SELECT" && Array.from(prev.options).some((o) => o.value === "\u0000other"))) {
+      return null;
+    }
+    return prev;
+  };
+  const syncWrapper = (input) => {
+    const select = wrapperOf(input);
+    if (!select) {
       return;
     }
-    const titles = Array.from(draft, titleOf).filter(Boolean).join(", ");
-    const count = trf("Разделов с правками: %s", draft.size);
-    bar.querySelector("[data-draft-count]").textContent = titles ? count + " · " + titles : count;
+    const v = input.value;
+    const match = Array.from(select.options).find((o) => o.value === v);
+    if (match) {
+      select.value = match.value;
+      input.hidden = true;
+    } else {
+      select.value = "\u0000other";
+      input.hidden = false;
+    }
   };
-  forms.forEach((form) => {
-    const check = () => {
-      const base = baseline.get(form);
-      const changed = controls(form).some((el, i) => stateOf(el) !== base[i]);
-      if (changed) {
-        draft.add(form);
+  const setControlValue = (el, value) => {
+    if (isCheck(el)) {
+      el.checked = el.type === "radio" ? el.value === value : value === "1" || value === el.value;
+    } else if (el.tagName === "SELECT") {
+      if (Array.from(el.options).some((o) => o.value === value)) {
+        el.value = value;
+      } else if (value === "" && Array.from(el.options).some((o) => o.value === "")) {
+        el.value = "";
       } else {
-        draft.delete(form);
+        el.selectedIndex = -1;
       }
-      update();
-    };
-    form.addEventListener("input", check);
-    form.addEventListener("change", check);
-  });
-  bar.querySelector("[data-draft-save]").addEventListener("click", () => {
+    } else {
+      el.value = value;
+    }
+  };
+  const resetControl = (el, base) => {
+    if (isCheck(el)) {
+      el.checked = base === "1";
+    } else if (el.tagName === "SELECT") {
+      if (Array.from(el.options).some((o) => o.value === base)) {
+        el.value = base;
+      } else if (base === "") {
+        el.selectedIndex = Array.from(el.options).findIndex((o) => o.value === "") >= 0
+          ? Array.from(el.options).findIndex((o) => o.value === "") : -1;
+      } else {
+        el.selectedIndex = -1;
+      }
+    } else {
+      el.value = base;
+    }
+  };
+
+  // Точный ввод ошибочного раздела: нечисловые значения и отмеченные «удалить» строки
+  // сервер в черновике не разбирает, поэтому скрипт возвращает их в поля.
+  let rawState = null;
+  if (editor.dataset.draftState) {
+    try {
+      rawState = JSON.parse(editor.dataset.draftState);
+    } catch (e) {
+      rawState = null;
+    }
+  }
+  if (rawState) {
+    Object.entries(rawState).forEach(([section, fields]) => {
+      const form = forms.find((f) => sectionOf(f) && sectionOf(f).id === section);
+      if (!form || !fields) {
+        return;
+      }
+      Object.entries(fields).forEach(([name, value]) => {
+        Array.from(form.querySelectorAll("input,select,textarea")).forEach((el) => {
+          if (el.name === name) {
+            setControlValue(el, String(value));
+          }
+        });
+      });
+      form.querySelectorAll("input[list]").forEach(syncWrapper);
+    });
+  }
+
+  const draft = new Set();
+  const counts = new Map();
+  const notes = new WeakMap();
+  const surfaceOf = (el) => {
+    if (el.type !== "hidden" && el.hidden) {
+      const wrapper = wrapperOf(el);
+      if (wrapper) {
+        return wrapper;
+      }
+    }
+    return el;
+  };
+  const noteHost = (surface) => {
+    const td = surface.closest("td");
+    if (td) {
+      return td;
+    }
+    const legend = surface.closest("legend");
+    if (legend) {
+      return legend;
+    }
+    const label = surface.closest("label");
+    if (label) {
+      return label;
+    }
+    return surface.parentElement || surface;
+  };
+  const labelText = (el, value) => {
+    if (isCheck(el)) {
+      return value === "1" ? tr("да") : tr("нет");
+    }
+    if (value === "") {
+      return tr("пусто");
+    }
+    const wrapper = wrapperOf(el);
+    const select = el.tagName === "SELECT" ? el : wrapper;
+    if (select) {
+      const opt = Array.from(select.options).find((o) => o.value === value);
+      if (opt) {
+        return opt.textContent.trim();
+      }
+    }
+    return value;
+  };
+  const clearMarks = (form) => {
+    form.querySelectorAll(".draft-changed").forEach((el) => el.classList.remove("draft-changed"));
+    allControls(form).forEach((el) => {
+      const note = notes.get(el);
+      if (note) {
+        note.remove();
+        notes.delete(el);
+      }
+    });
+  };
+  const markChanged = (el, base, actual) => {
+    const surface = surfaceOf(el);
+    surface.classList.add("draft-changed");
+    let note = notes.get(el);
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "diff-note";
+      noteHost(surface).append(note);
+      notes.set(el, note);
+    }
+    note.textContent = trf("было: %s → стало: %s", labelText(el, base), labelText(el, actual));
+  };
+  // Шапка меняет высоту на узких экранах и при раскрытом меню: полоса садится под неё,
+  // а переход к разделу оставляет запас до низа полосы.
+  const header = document.querySelector("header");
+  const fit = () => {
+    const top = Math.ceil((header ? header.getBoundingClientRect().height : 0) + 4);
+    bar.style.top = top + "px";
+    const height = bar.hidden ? 0 : bar.getBoundingClientRect().height;
+    editor.style.setProperty("--scroll-offset", Math.ceil(top + height + 10) + "px");
+  };
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(fit);
+    if (header) {
+      observer.observe(header);
+    }
+    observer.observe(bar);
+  } else {
+    window.addEventListener("resize", fit);
+  }
+  const updateBar = () => {
+    bar.hidden = draft.size === 0;
+    if (draft.size === 0) {
+      countEl.textContent = "";
+      chips.replaceChildren();
+      fit();
+      return;
+    }
+    let totalEdits = 0;
+    forms.forEach((form) => {
+      if (draft.has(form)) {
+        totalEdits += counts.get(form) || 0;
+      }
+    });
+    countEl.textContent = draft.size + " " + plural(draft.size, sectionForms) + ", " +
+      totalEdits + " " + plural(totalEdits, editForms);
+    chips.replaceChildren();
+    forms.forEach((form) => {
+      if (!draft.has(form)) {
+        return;
+      }
+      const section = sectionOf(form);
+      if (!section) {
+        return;
+      }
+      const title = titleOf(form) || section.id;
+      const chip = span("draft-chip", "");
+      chip.dataset.draftChip = section.id;
+      const link = document.createElement("a");
+      link.href = "#" + section.id;
+      link.className = "draft-chip-link";
+      link.dataset.draftJump = "1";
+      link.textContent = title;
+      const badge = span("draft-badge", String(counts.get(form) || 0));
+      link.append(" ", badge);
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "ghost draft-chip-cancel";
+      undo.dataset.draftCancelSection = "1";
+      undo.textContent = tr("Отменить раздел");
+      undo.setAttribute("aria-label", trf("Отменить правки раздела «%s»", title));
+      chip.append(link, undo);
+      chips.append(chip);
+    });
+    fit();
+  };
+  const setSectionEdits = (section, changed) => {
+    const badge = section && section.querySelector("[data-section-edits]");
+    if (!badge) {
+      return;
+    }
+    if (changed > 0) {
+      badge.textContent = changed + " " + plural(changed, editForms);
+      badge.hidden = false;
+    } else {
+      badge.textContent = "";
+      badge.hidden = true;
+    }
+  };
+  const checkForm = (form) => {
+    clearMarks(form);
+    form.querySelectorAll(".test-result").forEach((node) => node.remove());
+    let changed = 0;
+    trackedControls(form).forEach((el) => {
+      const base = baseOf(el);
+      const actual = stateOf(el);
+      if (base !== actual) {
+        changed++;
+        markChanged(el, base, actual);
+      }
+    });
+    counts.set(form, changed);
+    const section = sectionOf(form);
+    setSectionEdits(section, changed);
+    if (changed > 0) {
+      draft.add(form);
+      dirty.add(form);
+      if (section) {
+        section.classList.add("dirty");
+      }
+    } else {
+      draft.delete(form);
+      dirty.delete(form);
+      if (section) {
+        section.classList.remove("dirty");
+      }
+    }
+    updateBar();
+    syncMappingDraft();
+    return changed;
+  };
+  const refreshDerived = (form) => {
+    form.querySelectorAll("select").forEach((select) => {
+      if (select.name) {
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    form.querySelectorAll("input,textarea").forEach((el) => {
+      if (el.name && el.type !== "hidden" && el.type !== "checkbox" && el.type !== "radio") {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+  };
+  const clearErrors = (form) => {
+    const root = sectionOf(form) || form;
+    root.querySelectorAll(".err").forEach((el) => el.remove());
+  };
+  const resetForm = (form) => {
+    const section = sectionOf(form);
+    if (section) {
+      section.querySelectorAll("[data-draft-added]").forEach((node) => node.remove());
+    }
+    clearErrors(form);
+    allControls(form).forEach((el) => resetControl(el, baseOf(el)));
+    form.querySelectorAll("input[list]").forEach(syncWrapper);
+    refreshDerived(form);
+    checkForm(form);
+  };
+  const resetAll = () => {
+    forms.forEach(resetForm);
+    updateBar();
+  };
+  const saveAll = () => {
     if (draft.size === 0) {
       return;
     }
     const first = forms[0];
-    const csrf = first.querySelector("input[name=csrf]");
-    const version = first.querySelector("input[name=version]");
+    const csrf = first && first.querySelector("input[name=csrf]");
+    const version = first && first.querySelector("input[name=version]");
     const fd = new FormData();
-    fd.append("sections", Array.from(draft, (form) => form.closest("section").id).join(","));
+    fd.append("sections", Array.from(draft, (form) => sectionOf(form).id).join(","));
     if (csrf) {
       fd.append("csrf", csrf.value);
     }
@@ -1113,7 +1988,7 @@ function bindDraftBar(dirty, markLeaving) {
     }
     draft.forEach((form) => {
       for (const pair of new FormData(form).entries()) {
-        if (pair[0] !== "csrf" && pair[0] !== "version") {
+        if (pair[0] !== "csrf" && pair[0] !== "version" && !pair[0].startsWith("probe")) {
           fd.append(pair[0], pair[1]);
         }
       }
@@ -1133,23 +2008,227 @@ function bindDraftBar(dirty, markLeaving) {
     draft.clear();
     markLeaving();
     bulk.submit();
+  };
+  const askSaveChoice = (form, done) => {
+    const title = titleOf(form) || (sectionOf(form) && sectionOf(form).id) || "";
+    const dialog = document.createElement("dialog");
+    dialog.className = "save-choice";
+    const head = document.createElement("h3");
+    head.textContent = tr("В черновике есть правки других разделов");
+    const text = document.createElement("p");
+    text.textContent = trf("Сейчас сохранится только раздел «%s». Правки других разделов пропадут, если не сохранить их вместе с ним.", title);
+    const actions = document.createElement("div");
+    actions.className = "dialog-actions";
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "primary";
+    all.textContent = tr("Сохранить всё");
+    const only = document.createElement("button");
+    only.type = "button";
+    only.textContent = trf("Только раздел «%s»", title);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "ghost";
+    cancel.textContent = tr("Отмена");
+    actions.append(all, only, cancel);
+    dialog.append(head, text, actions);
+    let answered = false;
+    const finish = (choice) => {
+      if (answered) {
+        return;
+      }
+      answered = true;
+      dialog.close();
+      dialog.remove();
+      done(choice);
+    };
+    all.addEventListener("click", () => finish("all"));
+    only.addEventListener("click", () => finish("only"));
+    cancel.addEventListener("click", () => finish(null));
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      finish(null);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  };
+
+  chips.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-draft-cancel-section]");
+    if (!button) {
+      return;
+    }
+    const chip = button.closest(".draft-chip");
+    const section = chip && chip.dataset.draftChip;
+    const form = forms.find((f) => sectionOf(f) && sectionOf(f).id === section);
+    if (form) {
+      resetForm(form);
+    }
+  });
+  forms.forEach((form) => {
+    const edit = () => {
+      clearErrors(form);
+      checkForm(form);
+    };
+    form.addEventListener("input", edit);
+    form.addEventListener("change", edit);
+  });
+  bar.querySelector("[data-draft-save]").addEventListener("click", () => {
+    saveAll();
   });
   bar.querySelector("[data-draft-cancel]").addEventListener("click", () => {
-    forms.forEach((form) => {
-      const base = baseline.get(form);
-      controls(form).forEach((el, i) => {
-        if (el.type === "checkbox" || el.type === "radio") {
-          el.checked = base[i];
-        } else {
-          el.value = base[i];
-        }
-      });
+    resetAll();
+  });
+  forms.forEach(checkForm);
+  return {
+    hasOther: (form) => Array.from(draft).some((f) => f !== form),
+    saveAll,
+    askSaveChoice,
+    base: baseOf,
+    state: stateOf,
+  };
+}
+
+// mappingDraft - живой черновик вкладки «Сопоставления»: пометки сводки сверяются с его
+// базой и текущими полями.
+let mappingDraft = null;
+
+// controlText - значение поля словами для пометки сводки: вариант списка или пусто.
+function controlText(el) {
+  if (el.type === "checkbox" || el.type === "radio") {
+    return el.checked ? tr("да") : tr("нет");
+  }
+  if (el.tagName === "SELECT") {
+    const opt = el.options[el.selectedIndex];
+    return opt ? opt.textContent.trim() : el.value.trim();
+  }
+  const wrapper = el.previousElementSibling;
+  if (wrapper && wrapper.tagName === "SELECT" && Array.from(wrapper.options).some((o) => o.value === "\u0000other")) {
+    const opt = wrapper.options[wrapper.selectedIndex];
+    if (opt && opt.value === el.value) {
+      return opt.textContent.trim();
+    }
+  }
+  const value = el.value.trim();
+  return value || tr("пусто");
+}
+
+// controlLabel - подпись поля редактора: у поля формы из label, у ячейки таблицы из её
+// заголовка столбца. Пусто - подписи нет, остаётся одно значение.
+function controlLabel(el) {
+  const label = el.closest("label");
+  if (label) {
+    const copy = label.cloneNode(true);
+    copy.querySelectorAll("input, select, textarea, span").forEach((node) => node.remove());
+    const words = copy.textContent.replace(/\s+/g, " ").trim();
+    if (words) {
+      return words;
+    }
+  }
+  const row = el.closest("tr");
+  const table = row && row.closest("table");
+  const cell = el.closest("td");
+  if (table && cell && table.rows[0] && table.rows[0] !== row) {
+    const idx = Array.from(row.children).indexOf(cell);
+    const head = table.rows[0].children[idx];
+    if (head) {
+      const words = head.textContent.trim();
+      if (words) {
+        return words;
+      }
+    }
+  }
+  return "";
+}
+
+// draftPhrase - изменение одного поля словами: «подпись: значение» или «ключ → режим».
+function draftPhrase(el) {
+  if (el.type === "checkbox" && el.name.endsWith(".empty")) {
+    return el.checked ? tr("пусто") : tr("низкий");
+  }
+  const modeRow = el.name.match(/^m\.(\d+)\.v\.(\d+)$/);
+  if (modeRow) {
+    const row = el.closest("tr");
+    const keyInput = row && row.querySelector('input[name="m.' + modeRow[1] + '.k.' + modeRow[2] + '"]');
+    const key = keyInput && keyInput.value.trim();
+    return key ? key + " → " + controlText(el) : controlText(el);
+  }
+  const label = controlLabel(el);
+  const value = controlText(el);
+  return label ? label + ": " + value : value;
+}
+
+function draftWillText(info, changed) {
+  const deleted = changed.find((el) => el.type === "checkbox" && el.name.endsWith(".delete") && el.checked);
+  if (deleted) {
+    return tr("исключено");
+  }
+  const empty = changed.find((el) => el.type === "checkbox" && el.name.endsWith(".empty"));
+  if (empty) {
+    return empty.checked ? tr("пусто") : tr("низкий");
+  }
+  const result = info.root && info.root.querySelector("[data-result]");
+  if (result && !result.closest("[hidden]")) {
+    const text = result.textContent.trim();
+    const arrow = text.lastIndexOf("→");
+    if (arrow >= 0) {
+      const value = text.slice(arrow + 1).trim();
+      if (value) {
+        return value;
+      }
+    }
+  }
+  return changed.map(draftPhrase).filter(Boolean).join(", ");
+}
+
+// Пометка «изменено в черновике: будет …» у строки сводки, которой касается правка полей
+// редактора. Правки черновика видны здесь до сохранения, а после обновления по потоку
+// состояния пометки собираются заново.
+function syncMappingDraft() {
+  const tbody = document.getElementById("mappings");
+  if (!tbody || !mappingDraft) {
+    return;
+  }
+  const base = mappingDraft.base;
+  const state = mappingDraft.state;
+  tbody.querySelectorAll("tr[data-section]").forEach((row) => {
+    row.querySelectorAll(".draft-will").forEach((note) => note.remove());
+    row.classList.remove("draft-row");
+    const section = row.dataset.section || "";
+    const target = row.dataset.target || "";
+    if (!target) {
+      return;
+    }
+    const info = mappingTarget(section, target, base);
+    if (!info) {
+      return;
+    }
+    const changed = info.controls.filter((el) => {
+      if (!el.name || el.name === "csrf" || el.name === "version" || el.name.startsWith("probe")) {
+        return false;
+      }
+      if (el.type === "hidden" || el.disabled) {
+        return false;
+      }
+      return state(el) !== base(el);
     });
-    editor.querySelectorAll("select").forEach((select) => select.dispatchEvent(new Event("change", { bubbles: true })));
-    dirty.clear();
-    draft.clear();
-    editor.querySelectorAll(".dirty").forEach((el) => el.classList.remove("dirty"));
-    update();
+    if (!changed.length) {
+      return;
+    }
+    const will = draftWillText(info, changed);
+    if (!will) {
+      return;
+    }
+    row.classList.add("draft-row");
+    const cell = row.cells[4];
+    if (!cell) {
+      return;
+    }
+    const note = document.createElement("span");
+    note.className = "draft-will";
+    note.textContent = trf("изменено в черновике: будет %s", will);
+    cell.append(note);
   });
 }
 
@@ -1157,6 +2236,7 @@ document.querySelectorAll("select[name=source]").forEach(bindSources);
 document.querySelectorAll("[data-when]").forEach(bindWhen);
 document.querySelectorAll("select[data-fill-name]").forEach(bindName);
 document.querySelectorAll("input[data-slug]").forEach(bindSlug);
+bindEditorAccordion();
 document.querySelectorAll("nav[data-tabs]").forEach(bindTabs);
 const here = target();
 reveal(here);
@@ -1170,11 +2250,26 @@ document.querySelectorAll("form[data-confirm-power]").forEach(bindPowerConfirm);
 document.querySelectorAll("form[data-confirm-copy]").forEach(bindCopyConfirm);
 document.querySelectorAll("form[data-confirm-move]").forEach(bindMoveConfirm);
 document.querySelectorAll(".tile-foot form").forEach(bindSwitch);
+document.querySelectorAll("[data-quick-open]").forEach(bindQuickPanel);
 document.querySelectorAll("form[data-room-off]").forEach(bindRoomOff);
 document.querySelectorAll("[data-device-filter]").forEach((input) => input.addEventListener("input", filterDevices));
 filterDevices();
 document.querySelectorAll("[data-mapping-search]").forEach((input) => input.addEventListener("input", filterMappings));
 document.querySelectorAll("[data-mapping-section]").forEach((select) => select.addEventListener("change", filterMappings));
+document.querySelectorAll("[data-mapping-reset]").forEach((button) => button.addEventListener("click", () => {
+  const search = document.querySelector("[data-mapping-search]");
+  const section = document.querySelector("[data-mapping-section]");
+  if (search) {
+    search.value = "";
+  }
+  if (section) {
+    section.value = "";
+  }
+  filterMappings();
+  if (search) {
+    search.focus();
+  }
+}));
 filterMappings();
 bindMappingJump();
 document.querySelectorAll("[data-result]").forEach(bindResult);
@@ -1236,598 +2331,1088 @@ if (window.EventSource) {
   });
 }
 
-// Предложения сопоставлений профиля из данных прибора.
-// Предложения сопоставлений профиля из данных прибора.
+// Предложения сопоставлений профиля из данных прибора: сервер находит пары по описанию,
+// карточка показывает цель словами, выбранные пары переносятся в черновик формы.
 (function () {
   const btn = document.getElementById("suggest-btn");
-  if (!btn) return;
+  const editor = document.getElementById("map-editor");
   const card = document.getElementById("suggest");
+  if (!btn || !editor || !card) {
+    return;
+  }
   const groups = document.getElementById("suggest-groups");
   const empty = document.getElementById("suggest-empty");
-  const acceptAll = document.getElementById("suggest-accept-all");
+  const summary = document.getElementById("suggest-summary");
+  const countEl = card.querySelector("[data-suggest-count]");
+  const forecastEl = card.querySelector("[data-suggest-forecast]");
+  const accept = document.getElementById("suggest-accept");
   const rejectAll = document.getElementById("suggest-reject-all");
   const closeBtn = document.getElementById("suggest-close");
-  const conflicts = document.getElementById("suggest-conflicts");
-  const status = document.getElementById("suggest-status");
-  const deviceID = location.pathname.split("/")[2];
-
-  // Названия разделов для группировки.
+  const statusEl = document.getElementById("suggest-status");
+  const pathParts = location.pathname.split("/");
+  const deviceID = decodeURIComponent(pathParts[2] || "");
+  const isEnglish = (document.documentElement.lang || "ru").slice(0, 2).toLowerCase() === "en";
   const sectionNames = {
-    modes: "Режимы",
-    toggles: "Переключатели",
-    properties: "Свойства",
-    events: "События",
-    on_off: "Включение/выключение",
-    ranges: "Числа"
+    on_off: tr("Что делает «включи»"),
+    default_program: tr("Программа по умолчанию"),
+    modes: tr("Режимы"),
+    ranges: tr("Числовые параметры"),
+    toggles: tr("Переключатели"),
+    color: tr("Цвет"),
+    properties: tr("Свойства"),
+    events: tr("События прибора"),
   };
-
+  const sectionOrder = Object.keys(sectionNames);
+  const forecastForms = {
+    on_off: [tr("включение"), tr("включения"), tr("включений")],
+    default_program: [tr("программа по умолчанию"), tr("программы по умолчанию"), tr("программ по умолчанию")],
+    modes: [tr("режим"), tr("режима"), tr("режимов")],
+    ranges: [tr("число"), tr("числа"), tr("чисел")],
+    toggles: [tr("переключатель"), tr("переключателя"), tr("переключателей")],
+    color: [tr("поле цвета"), tr("поля цвета"), tr("полей цвета")],
+    properties: [tr("свойство"), tr("свойства"), tr("свойств")],
+    events: [tr("событие"), tr("события"), tr("событий")],
+  };
   let suggestions = [];
+  let serverEmpty = false;
+  let templates = {};
 
-  // Рендер карточки с группировкой по разделам.
+  function setStatus(text, error) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle("err", Boolean(error));
+    statusEl.classList.toggle("muted", !error);
+  }
+
+  function clearStatus() {
+    setStatus("", false);
+  }
+
+  function pluralRu(n, forms) {
+    const d = n % 10;
+    const h = n % 100;
+    if (d === 1 && h !== 11) {
+      return forms[0];
+    }
+    if (d >= 2 && d <= 4 && (h < 10 || h >= 20)) {
+      return forms[1];
+    }
+    return forms[2];
+  }
+
+  function pluralText(n, forms) {
+    if (isEnglish) {
+      return n === 1 ? forms[0] : forms[1];
+    }
+    return pluralRu(n, forms);
+  }
+
+  function targetText(s) {
+    if (s.target) {
+      return s.target;
+    }
+    if (s.value && sectionNames[s.section]) {
+      return sectionNames[s.section] + ": " + s.value;
+    }
+    return s.value || s.name || "";
+  }
+
+  function updateSummary() {
+    const selectable = suggestions.filter((s) => !s.configured);
+    const selected = selectable.filter((s) => s._selected);
+    countEl.textContent = trf("Выбрано: %s из %s", selected.length, selectable.length);
+    accept.disabled = selected.length === 0;
+    if (selected.length === 0) {
+      forecastEl.textContent = "";
+      return;
+    }
+    const counts = {};
+    selected.forEach((s) => {
+      counts[s.section] = (counts[s.section] || 0) + 1;
+    });
+    const keys = Object.keys(counts).sort((a, b) => {
+      const ia = sectionOrder.indexOf(a);
+      const ib = sectionOrder.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    const parts = keys.map((sec) => {
+      const forms = forecastForms[sec] || [sec, sec, sec];
+      return counts[sec] + " " + pluralText(counts[sec], forms);
+    });
+    forecastEl.textContent = trf("Добавится: %s", parts.join(", "));
+  }
+
+  function suggestionRow(s) {
+    const row = document.createElement("div");
+    row.className = "item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(s._selected) && !s.configured;
+    cb.disabled = Boolean(s.configured);
+    cb.setAttribute("aria-label", trf("Выбрать предложение: %s", s.name));
+    cb.addEventListener("change", () => {
+      s._selected = cb.checked;
+      updateSummary();
+    });
+    row.append(cb);
+    const from = document.createElement("span");
+    from.className = "from";
+    const code = document.createElement("code");
+    code.textContent = s.name;
+    from.append(code);
+    if (s.match) {
+      const source = s.match === "exact" ? tr("точное имя") : tr("по ключевому слову");
+      from.append(" ", span("chip", source));
+    }
+    row.append(from);
+    const arrow = document.createElement("span");
+    arrow.className = "suggest-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "→";
+    row.append(arrow);
+    const to = document.createElement("span");
+    to.className = "to";
+    to.textContent = targetText(s);
+    row.append(to);
+    if (s.configured) {
+      row.append(" ", span("chip run", tr("уже настроено")));
+    }
+    const reject = document.createElement("button");
+    reject.type = "button";
+    reject.className = "ghost suggest-reject";
+    reject.textContent = tr("Отклонить");
+    reject.setAttribute("aria-label", trf("Отклонить предложение: %s", s.name));
+    reject.addEventListener("click", () => {
+      suggestions = suggestions.filter((x) => x !== s);
+      clearStatus();
+      render();
+    });
+    row.append(reject);
+    if (s._error) {
+      const note = document.createElement("span");
+      note.className = "conflict-warning suggest-note";
+      note.setAttribute("role", "note");
+      note.textContent = s._error;
+      row.append(note);
+    }
+    return row;
+  }
+
   function render() {
-    groups.innerHTML = "";
-    if (suggestions.length === 0) {
+    groups.replaceChildren();
+    if (serverEmpty) {
       empty.hidden = false;
-      acceptAll.hidden = true;
+      groups.hidden = true;
+      summary.hidden = true;
+      accept.hidden = true;
       rejectAll.hidden = true;
       closeBtn.hidden = false;
+      updateSummary();
       return;
     }
     empty.hidden = true;
-    acceptAll.hidden = false;
-    rejectAll.hidden = false;
     closeBtn.hidden = false;
-
-    // Группировка по разделам.
-    const bySection = {};
-    for (const s of suggestions) {
-      const sec = s.section || "other";
-      if (!bySection[sec]) bySection[sec] = [];
-      bySection[sec].push(s);
+    if (suggestions.length === 0) {
+      groups.hidden = true;
+      summary.hidden = true;
+      accept.hidden = true;
+      rejectAll.hidden = true;
+      updateSummary();
+      return;
     }
-
-    for (const [sec, items] of Object.entries(bySection)) {
-      const name = sectionNames[sec] || sec;
+    groups.hidden = false;
+    summary.hidden = false;
+    accept.hidden = false;
+    rejectAll.hidden = false;
+    const bySection = new Map();
+    suggestions.forEach((s) => {
+      const sec = sectionNames[s.section] ? s.section : "";
+      if (!bySection.has(sec)) {
+        bySection.set(sec, []);
+      }
+      bySection.get(sec).push(s);
+    });
+    const ordered = sectionOrder.filter((sec) => bySection.has(sec));
+    const rest = Array.from(bySection.keys()).filter((sec) => !sectionOrder.includes(sec));
+    ordered.concat(rest).forEach((sec) => {
+      const items = bySection.get(sec);
       const details = document.createElement("details");
       details.className = "suggest-group";
       details.open = true;
-      
-      const summary = document.createElement("summary");
-      summary.innerHTML = '<span class="count">' + items.length + '</span> ' + name;
-      details.appendChild(summary);
-
-      for (const s of items) {
-        const item = document.createElement("div");
-        item.className = "item";
-        
-        // Чекбокс для выбора.
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = true;
-        checkbox.dataset.name = s.name;
-        checkbox.dataset.instance = s.instance || "";
-        checkbox.dataset.section = s.section || "";
-        checkbox.dataset.type = s.type || "";
-        item.appendChild(checkbox);
-
-        // "откуда" - имя прибора.
-        const from = document.createElement("span");
-        from.className = "from";
-        from.innerHTML = '<code>' + s.name + '</code>';
-        if (s.type) {
-          from.innerHTML += ' <span class="chip">' + s.type + '</span>';
-        }
-        item.appendChild(from);
-
-        // Стрелка.
-        const arrow = document.createElement("span");
-        arrow.textContent = "→";
-        arrow.style.color = "var(--muted)";
-        item.appendChild(arrow);
-
-        // "куда" - раздел и instance.
-        const to = document.createElement("span");
-        to.className = "to";
-        to.innerHTML = '<span class="chip ok">' + (sectionNames[s.section] || s.section) + '</span>';
-        if (s.instance) {
-          to.innerHTML += ' <span class="muted">' + s.instance + '</span>';
-        }
-        item.appendChild(to);
-
-        // Кнопки.
-        const actions = document.createElement("span");
-        actions.style.marginLeft = "auto";
-        actions.style.display = "flex";
-        actions.style.gap = "4px";
-
-        const acceptBtn = document.createElement("button");
-        acceptBtn.type = "button";
-        acceptBtn.className = "primary";
-        acceptBtn.textContent = "✓";
-        acceptBtn.title = "Принять";
-        acceptBtn.dataset.name = s.name;
-        acceptBtn.dataset.instance = s.instance || "";
-        acceptBtn.dataset.section = s.section || "";
-        actions.appendChild(acceptBtn);
-
-        const rejectBtn = document.createElement("button");
-        rejectBtn.type = "button";
-        rejectBtn.className = "ghost";
-        rejectBtn.textContent = "✗";
-        rejectBtn.title = "Отклонить";
-        actions.appendChild(rejectBtn);
-
-        item.appendChild(actions);
-        groups.appendChild(item);
-        
-        // Сохранить ссылку на элемент для предпросмотра.
-        s._element = item;
-
-        acceptBtn.addEventListener("click", () => acceptOne(s, item));
-        rejectBtn.addEventListener("click", () => rejectOne(s, item));
-      }
-    }
+      const head = document.createElement("summary");
+      head.append(span("count", String(items.length)), document.createTextNode(" "), document.createTextNode(sectionNames[sec] || sec));
+      details.append(head);
+      items.forEach((s) => details.append(suggestionRow(s)));
+      groups.append(details);
+    });
+    updateSummary();
   }
 
-  // Предпросмотр: показать «было → стало» для каждого предложения.
-  function showPreview(s) {
-    const editor = document.querySelector("#map-editor");
-    if (!editor) return;
-    
-    const section = editor.querySelector("section#" + s.section);
-    if (!section) return;
-    
-    // Найти текущее значение для этого предложения.
-    let oldValue = "-";
-    let newValue = s.instance || s.name;
-    
-    // В зависимости от типа предложения, найти текущее значение.
-    if (s.section === "modes") {
-      const fieldsets = section.querySelectorAll("fieldset");
-      for (const fs of fieldsets) {
-        const select = fs.querySelector("select[name^='m.'][name$='.instance']");
-        if (select && select.value === s.instance) {
-          // Найти строку с этим именем.
-          const rows = fs.querySelectorAll("tr");
-          for (const row of rows) {
-            const kInput = row.querySelector("input[name*='.k.']");
-            if (kInput && kInput.value === s.name) {
-              const vSelect = row.querySelector("select[name*='.v.']");
-              if (vSelect) oldValue = vSelect.value;
-              break;
-            }
-          }
-          break;
-        }
-      }
-    } else if (s.section === "toggles") {
-      const rows = section.querySelectorAll("tr");
-      for (const row of rows) {
-        const instanceSelect = row.querySelector("select[name*='.instance']");
-        const settingInput = row.querySelector("input[name*='.setting']");
-        if (instanceSelect && instanceSelect.value === s.instance && settingInput && settingInput.value === s.name) {
-          oldValue = "уже настроен";
-          break;
-        }
-      }
-    } else if (s.section === "properties") {
-      const rows = section.querySelectorAll("tr");
-      for (const row of rows) {
-        const kindSelect = row.querySelector("select[name*='.kind']");
-        const statusInput = row.querySelector("input[name*='.status']");
-        if (statusInput && statusInput.value === s.name) {
-          oldValue = kindSelect ? kindSelect.value : "-";
-          break;
-        }
-      }
-    }
-    
-    // Показать предпросмотр в карточке.
-    const preview = document.createElement("div");
-    preview.className = "preview";
-    preview.innerHTML = '<strong>Предпросмотр:</strong> ' + s.name + ' → ' + newValue + ' (было: ' + oldValue + ')';
-    
-    // Вставить после элемента.
-    const item = s._element;
-    if (item) {
-      const existing = item.querySelector(".preview");
-      if (existing) existing.remove();
-      item.appendChild(preview);
-    }
+  function wrapped(input) {
+    const prev = input.previousElementSibling;
+    return Boolean(prev && prev.tagName === "SELECT" && Array.from(prev.options).some((o) => o.value === "\u0000other"));
   }
 
-  // Валидация конфликтов перед принятием.
-  function validateConflicts(toAccept) {
-    const conflicts = [];
-    const editor = document.querySelector("#map-editor");
-    if (!editor) return conflicts;
-    
-    for (const s of toAccept) {
-      const section = editor.querySelector("section#" + s.section);
-      if (!section) continue;
-      
-      // Проверить, нет ли уже такого сопоставления.
-      if (s.section === "toggles" || s.section === "properties") {
-        const rows = section.querySelectorAll("tr");
-        for (const row of rows) {
-          const instanceSelect = row.querySelector("select[name*='.instance']");
-          const settingInput = row.querySelector("input[name*='.setting'], input[name*='.status']");
-          if (settingInput && settingInput.value === s.name) {
-            conflicts.push({
-              suggestion: s,
-              reason: "Сопоставление уже существует в разделе «" + (sectionNames[s.section] || s.section) + "»"
-            });
-            break;
-          }
-        }
-      }
-      
-      // Проверить, не конфликтует ли instance с другим предложением.
-      for (const other of toAccept) {
-        if (other === s) continue;
-        if (other.section === s.section && other.instance === s.instance && other.name !== s.name) {
-          // Разные имена с тем же instance - это может быть нормально для режимов.
-          if (s.section !== "modes") {
-            conflicts.push({
-              suggestion: s,
-              reason: "Конфликт: instance «" + s.instance + "» используется для другого сопоставления"
-            });
-          }
-        }
-      }
-    }
-    
-    return conflicts;
+  function fire(el) {
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  // Автопроверка после принятия: проверить, что всё применилось корректно.
-  function autoVerify(toAccept) {
-    const issues = [];
-    const editor = document.querySelector("#map-editor");
-    if (!editor) return issues;
-    
-    for (const s of toAccept) {
-      const section = editor.querySelector("section#" + s.section);
-      if (!section) {
-        issues.push("Раздел «" + s.section + "» не найден в редакторе");
-        continue;
-      }
-      
-      const form = section.querySelector("form");
-      if (!form) {
-        issues.push("Форма в разделе «" + s.section + "» не найдена");
-        continue;
-      }
-      
-      // Проверить, что поле установлено.
-      let found = false;
-      if (s.section === "on_off") {
-        const settingInput = form.querySelector("input[name='power_setting']");
-        if (settingInput && settingInput.value === s.name) found = true;
-      } else if (s.section === "modes") {
-        // Проверить, что есть строка с этим именем.
-        const rows = form.querySelectorAll("input[name*='.k.']");
-        for (const row of rows) {
-          if (row.value === s.name) {
-            found = true;
-            break;
-          }
-        }
+  function setSelect(select, value) {
+    if (!select) {
+      return;
+    }
+    const v = value == null ? "" : String(value);
+    if (!Array.from(select.options).some((o) => o.value === v)) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      select.append(opt);
+    }
+    select.value = v;
+    fire(select);
+  }
+
+  function setFieldValue(el, value) {
+    if (!el) {
+      return;
+    }
+    const v = value == null ? "" : String(value);
+    if (wrapped(el)) {
+      const choice = el.previousElementSibling;
+      const opt = Array.from(choice.options).find((o) => o.value === v);
+      if (opt) {
+        choice.value = v;
+        el.hidden = true;
       } else {
-        // Для других разделов - проверить, что есть хотя бы одно поле с этим именем.
-        const inputs = form.querySelectorAll("input[name*='.setting'], input[name*='.status'], input[name*='.option']");
-        for (const input of inputs) {
-          if (input.value === s.name) {
-            found = true;
-            break;
-          }
-        }
-      }
-      
-      if (!found) {
-        issues.push("Не удалось применить «" + s.name + "» в раздел «" + (sectionNames[s.section] || s.section) + "»");
+        choice.value = "\u0000other";
+        el.hidden = false;
       }
     }
-    
-    return issues;
+    el.value = v;
+    fire(el);
   }
 
-  // Применить предложение к форме редактора (черновик).
-  function applyToForm(s, form) {
-    if (!form) return false;
-    
-    // Найти нужное поле в форме и установить значение.
-    // Для каждого типа предложения - своя логика.
-    if (s.section === "modes" && s.instance) {
-      // Режим: найти или создать fieldset с нужным instance.
-      const fieldsets = form.querySelectorAll("fieldset");
-      let targetFieldset = null;
-      for (const fs of fieldsets) {
-        const select = fs.querySelector("select[name^='m.'][name$='.instance']");
-        if (select && select.value === s.instance) {
-          targetFieldset = fs;
-          break;
-        }
-      }
-      if (!targetFieldset && fieldsets.length > 0) {
-        // Использовать первый fieldset, если точного совпадения нет.
-        targetFieldset = fieldsets[0];
-      }
-      if (targetFieldset) {
-        // Найти таблицу и добавить строку с mapping.
-        const table = targetFieldset.querySelector("table");
-        if (table) {
-          const rows = table.querySelectorAll("tr");
-          const lastRow = rows[rows.length - 1];
-          if (lastRow && lastRow.querySelector("input[name*='.k.']")) {
-            // Есть строка для нового значения - использовать её.
-            const kInput = lastRow.querySelector("input[name*='.k.']");
-            const vSelect = lastRow.querySelector("select[name*='.v.']");
-            if (kInput) kInput.value = s.name;
-            if (vSelect) vSelect.value = s.instance;
-            return true;
-          }
-        }
-      }
-    } else if (s.section === "toggles" && s.instance) {
-      // Переключатель: найти или создать строку.
-      const table = form.querySelector("table");
-      if (table) {
-        const rows = table.querySelectorAll("tr");
-        const lastRow = rows[rows.length - 1];
-        if (lastRow) {
-          const instanceSelect = lastRow.querySelector("select[name*='.instance']");
-          const settingInput = lastRow.querySelector("input[name*='.setting']");
-          if (instanceSelect) instanceSelect.value = s.instance;
-          if (settingInput) settingInput.value = s.name;
-          return true;
-        }
-      }
-    } else if (s.section === "properties" && s.instance) {
-      // Свойство: найти или создать строку.
-      const table = form.querySelector("table");
-      if (table) {
-        const rows = table.querySelectorAll("tr");
-        const lastRow = rows[rows.length - 1];
-        if (lastRow) {
-          const kindSelect = lastRow.querySelector("select[name*='.kind']");
-          const statusInput = lastRow.querySelector("input[name*='.status']");
-          if (kindSelect) {
-            // Формат: type/instance
-            kindSelect.value = s.type + "/" + s.instance;
-          }
-          if (statusInput) statusInput.value = s.name;
-          return true;
-        }
-      }
-    } else if (s.section === "events") {
-      // Событие: найти или создать строку.
-      const table = form.querySelector("table");
-      if (table) {
-        const rows = table.querySelectorAll("tr");
-        const lastRow = rows[rows.length - 1];
-        if (lastRow) {
-          const keyInput = lastRow.querySelector("input[name*='.setting']");
-          if (keyInput) keyInput.value = s.name;
-          return true;
-        }
-      }
-    } else if (s.section === "on_off") {
-      // OnOff: установить power_setting.
-      const settingInput = form.querySelector("input[name='power_setting']");
-      if (settingInput) {
-        settingInput.value = s.name;
-        return true;
-      }
-    } else if (s.section === "ranges" && s.instance) {
-      // Число: найти или создать строку.
-      const table = form.querySelector("table");
-      if (table) {
-        const rows = table.querySelectorAll("tr");
-        const lastRow = rows[rows.length - 1];
-        if (lastRow) {
-          const instanceSelect = lastRow.querySelector("select[name*='.instance']");
-          const optionInput = lastRow.querySelector("input[name*='.option']");
-          if (instanceSelect) instanceSelect.value = s.instance;
-          if (optionInput) optionInput.value = s.name;
-          return true;
-        }
-      }
-    }
-    
-    return false;
-  }
-
-  // Принять одно предложение: добавить в форму редактора (черновик).
-  function acceptOne(s, item) {
-    const editor = document.querySelector("#map-editor");
-    if (!editor) return;
-    
-    const section = editor.querySelector("section#" + s.section);
-    if (!section) return;
-    
-    const form = section.querySelector("form");
-    if (!form) return;
-    
-    // Валидация конфликтов перед принятием.
-    const conflictList = validateConflicts([s]);
-    if (conflictList.length > 0) {
-      // Показать конфликт и не принимать.
-      const conflictMsg = document.createElement("div");
-      conflictMsg.className = "conflict-warning";
-      conflictMsg.textContent = conflictList[0].reason;
-      item.appendChild(conflictMsg);
-      setTimeout(() => conflictMsg.remove(), 5000);
+  function setChecked(el, value) {
+    if (!el) {
       return;
     }
-    
-    // Предпросмотр перед принятием.
-    showPreview(s);
-    
-    const applied = applyToForm(s, form);
-    if (applied) {
-      // Пометить форму как изменённую (черновик).
-      form.dispatchEvent(new Event("input", { bubbles: true }));
-      form.dispatchEvent(new Event("change", { bubbles: true }));
-      
-      // Автопроверка после принятия.
-      const issues = autoVerify([s]);
-      if (issues.length > 0) {
-        console.warn("Auto-verify issues:", issues);
-      }
-      
-      // Убрать предложение из списка.
-      suggestions = suggestions.filter(x => x !== s);
-      item.remove();
-      
-      // Обновить счётчик.
-      const count = item.parentElement.querySelector(".count");
-      if (count) {
-        const newCount = parseInt(count.textContent) - 1;
-        count.textContent = newCount;
-        if (newCount === 0) {
-          item.parentElement.remove();
-        }
-      }
-      
-      if (suggestions.length === 0) {
-        render();
-      }
-    }
+    el.checked = Boolean(value);
+    fire(el);
   }
 
-  // Отклонить одно предложение.
-  function rejectOne(s, item) {
-    suggestions = suggestions.filter(x => x !== s);
-    item.remove();
-    const count = item.parentElement.querySelector(".count");
-    if (count) {
-      const newCount = parseInt(count.textContent) - 1;
-      count.textContent = newCount;
-      if (newCount === 0) {
-        item.parentElement.remove();
-      }
-    }
-    if (suggestions.length === 0) {
-      render();
-    }
+  function findField(scope, name) {
+    return Array.from(scope.querySelectorAll("input, select, textarea")).find((el) => el.name === name) || null;
   }
 
-  // Запрос предложений.
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    btn.textContent = "Загрузка…";
-    try {
-      const res = await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/suggest", {
-        method: "POST",
-        credentials: "same-origin"
-      });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
-      suggestions = data.suggestions || [];
-      render();
-      card.hidden = false;
-    } catch (e) {
-      console.error("suggest failed:", e);
-      status.textContent = "Ошибка загрузки предложений";
-      status.style.color = "red";
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "✦ Предложить сопоставления";
-    }
-  });
+  function rowField(row, re) {
+    return Array.from(row.querySelectorAll("input, select")).find((el) => re.test(el.name)) || null;
+  }
 
-  // Принять всё (отмеченные галочкой).
-  acceptAll.addEventListener("click", () => {
-    const editor = document.querySelector("#map-editor");
-    if (!editor) return;
-    
-    const checkboxes = groups.querySelectorAll("input[type=checkbox]:checked");
-    const toAccept = [];
-    for (const cb of checkboxes) {
-      toAccept.push({
-        name: cb.dataset.name,
-        instance: cb.dataset.instance,
-        section: cb.dataset.section,
-        type: cb.dataset.type
-      });
-    }
-    
-    if (toAccept.length === 0) return;
-    
-    // Валидация конфликтов перед принятием.
-    const conflictList = validateConflicts(toAccept);
-    if (conflictList.length > 0) {
-      // Показать первый конфликт и не принимать.
-      conflicts.hidden = false;
-      conflicts.textContent = "Обнаружены конфликты: " + conflictList[0].reason;
-      setTimeout(() => { conflicts.hidden = true; }, 5000);
-      return;
-    }
-    
-    // Применить каждое предложение к форме.
-    for (const s of toAccept) {
-      const section = editor.querySelector("section#" + s.section);
-      if (!section) continue;
-      const form = section.querySelector("form");
-      if (!form) continue;
-      applyToForm(s, form);
-      // Пометить как изменённое.
-      form.dispatchEvent(new Event("input", { bubbles: true }));
-      form.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    
-    // Автопроверка после принятия.
-    const issues = autoVerify(toAccept);
-    if (issues.length > 0) {
-      console.warn("Auto-verify issues:", issues);
-      // Показать предупреждение, но не блокировать принятие.
-      conflicts.hidden = false;
-      conflicts.textContent = "Принято с предупреждениями: " + issues.join("; ");
-      setTimeout(() => { conflicts.hidden = true; }, 5000);
-    }
-    
-    // Убрать принятые из списка.
-    suggestions = suggestions.filter(s => !toAccept.some(a => a.name === s.name && a.section === s.section));
-    render();
-  });
+  function formFor(section) {
+    const el = editor.querySelector('details.editor-section[id="' + section + '"], section[id="' + section + '"]');
+    return el ? el.querySelector("form") : null;
+  }
 
-  // Отклонить всё.
-  rejectAll.addEventListener("click", () => {
-    suggestions = [];
-    render();
-  });
+  function groupIndex(node, prefix) {
+    for (const el of node.querySelectorAll("[name]")) {
+      const m = el.name.match(new RegExp("^" + prefix + "\\.(\\d+)\\."));
+      if (m) {
+        return Number(m[1]);
+      }
+    }
+    return 0;
+  }
 
-  // Копировать предложения в буфер обмена.
-  const copyBtn = document.getElementById("suggest-copy");
-  if (copyBtn) {
-    copyBtn.addEventListener("click", () => {
-      if (suggestions.length === 0) {
-        alert("Нет предложений для копирования");
+  function nextGroupIndex(scope, prefix) {
+    let max = -1;
+    scope.querySelectorAll("[name]").forEach((el) => {
+      const m = el.name.match(new RegExp("^" + prefix + "\\.(\\d+)(?:\\.|$)"));
+      if (m) {
+        max = Math.max(max, Number(m[1]));
+      }
+    });
+    return max + 1;
+  }
+
+  function nextRowIndex(scope, namePrefix) {
+    let max = -1;
+    scope.querySelectorAll("[name]").forEach((el) => {
+      if (!el.name.startsWith(namePrefix)) {
         return;
       }
-      
-      // Форматировать предложения как текст.
-      const text = suggestions.map(s => {
-        let line = s.name;
-        if (s.instance) line += " → " + s.instance;
-        if (s.section) line += " [" + (sectionNames[s.section] || s.section) + "]";
-        return line;
-      }).join("\n");
-      
-      // Скопировать в буфер обмена.
-      navigator.clipboard.writeText(text).then(() => {
-        alert("Предложения скопированы в буфер обмена (" + suggestions.length + " шт.)");
-      }).catch(err => {
-        console.error("Copy failed:", err);
-        alert("Не удалось скопировать предложения");
-      });
+      const rest = el.name.slice(namePrefix.length);
+      const dot = rest.indexOf(".");
+      const n = Number(dot < 0 ? rest : rest.slice(0, dot));
+      if (Number.isInteger(n) && n > max) {
+        max = n;
+      }
+    });
+    return max + 1;
+  }
+
+  function renamePrefix(clone, prefix, oldIdx, newIdx) {
+    if (oldIdx === newIdx) {
+      return;
+    }
+    const from = prefix + "." + oldIdx;
+    const to = prefix + "." + newIdx;
+    clone.querySelectorAll("[name]").forEach((el) => {
+      if (el.name === from || el.name.startsWith(from + ".")) {
+        el.name = to + el.name.slice(from.length);
+      }
     });
   }
 
-  // Закрыть карточку.
+  function renameProperty(clone, oldIdx, newIdx) {
+    if (oldIdx === newIdx) {
+      return;
+    }
+    const from = "p." + oldIdx + ".";
+    const to = "p." + newIdx + ".";
+    clone.querySelectorAll("[name]").forEach((el) => {
+      if (el.name.startsWith(from)) {
+        el.name = to + el.name.slice(from.length);
+      }
+    });
+    clone.querySelectorAll("[data-when]").forEach((el) => {
+      el.setAttribute("data-when", el.getAttribute("data-when").split(from).join(to));
+    });
+    clone.querySelectorAll("[id]").forEach((el) => {
+      if (el.id === "dl-ev-" + oldIdx) {
+        el.id = "dl-ev-" + newIdx;
+      }
+    });
+    clone.querySelectorAll("[list]").forEach((el) => {
+      if (el.getAttribute("list") === "dl-ev-" + oldIdx) {
+        el.setAttribute("list", "dl-ev-" + newIdx);
+      }
+    });
+  }
+
+  function renamePropertyRow(clone, oldProp, newProp, newRow) {
+    clone.querySelectorAll("[name]").forEach((el) => {
+      const m = el.name.match(/^p\.(\d+)\.([kv])\.(\d+)$/);
+      if (m) {
+        el.name = "p." + newProp + "." + m[2] + "." + newRow;
+      }
+    });
+    clone.querySelectorAll("[list]").forEach((el) => {
+      if (el.getAttribute("list") === "dl-ev-" + oldProp) {
+        el.setAttribute("list", "dl-ev-" + newProp);
+      }
+    });
+  }
+
+  function wire(scope) {
+    scope.querySelectorAll("input[list]").forEach((input) => {
+      if (!wrapped(input) && !input.closest("[data-sources]")) {
+        bindChoices(input);
+      }
+    });
+    scope.querySelectorAll("[data-when]").forEach((el) => bindWhen(el));
+    scope.querySelectorAll("[data-hint]").forEach((el) => bindHint(el));
+    scope.querySelectorAll("[data-result]").forEach((el) => bindResult(el));
+    scope.querySelectorAll(".wrap > table").forEach((table) => bindCards(table));
+  }
+
+  function modeGroup(form, instance) {
+    return Array.from(form.querySelectorAll("tbody[data-mode]")).find((group) => {
+      const sel = Array.from(group.querySelectorAll("select")).find((s) => /^m\.\d+\.instance$/.test(s.name));
+      return sel && sel.value === instance;
+    }) || null;
+  }
+
+  function modeIndex(group) {
+    for (const sel of group.querySelectorAll("select")) {
+      const m = sel.name.match(/^m\.(\d+)\.instance$/);
+      if (m) {
+        return Number(m[1]);
+      }
+    }
+    return 0;
+  }
+
+  function modeSource(group) {
+    const input = Array.from(group.querySelectorAll('input[type="hidden"]')).find((i) => /^m\.\d+\.source$/.test(i.name));
+    return input ? input.value : "programs";
+  }
+
+  function createModeGroup(form, idx, s, targetSource) {
+    const table = form.querySelector("table.modes-table") || form.querySelector("table");
+    if (!table) {
+      return null;
+    }
+    const group = document.createElement("tbody");
+    group.dataset.mode = String(idx);
+    group.dataset.draftAdded = "1";
+    const head = document.createElement("tr");
+    head.className = "mode-head";
+    const th = document.createElement("th");
+    th.colSpan = 3;
+    th.append(span("mode-title", tr("Режим Алисы")), " ");
+    const instSel = document.createElement("select");
+    instSel.name = "m." + idx + ".instance";
+    const newInst = form.querySelector('select[name="m.new.instance"]');
+    if (newInst) {
+      Array.from(newInst.options).forEach((o) => {
+        if (o.value !== "") {
+          instSel.append(o.cloneNode(true));
+        }
+      });
+    }
+    const sourceLabel = targetSource === "programs" ? tr("программы прибора") : trf("значения %s", targetSource);
+    th.append(instSel, " ", span("muted", sourceLabel), " ");
+    const source = document.createElement("input");
+    source.type = "hidden";
+    source.name = "m." + idx + ".source";
+    source.value = targetSource;
+    const del = document.createElement("label");
+    del.className = "inline";
+    const delCb = document.createElement("input");
+    delCb.type = "checkbox";
+    delCb.name = "m." + idx + ".delete";
+    delCb.value = "1";
+    delCb.setAttribute("aria-label", tr("Удалить режим"));
+    del.append(delCb, " " + tr("удалить режим"));
+    th.append(source, del);
+    head.append(th);
+    group.append(head);
+    table.append(group);
+    wire(group);
+    setSelect(instSel, s.instance);
+    return group;
+  }
+
+  function addModeRow(group, form, idx, s, targetSource) {
+    const j = nextRowIndex(group, "m." + idx + ".k.");
+    const row = document.createElement("tr");
+    row.dataset.draftAdded = "1";
+    const td1 = document.createElement("td");
+    const input = document.createElement("input");
+    input.name = "m." + idx + ".k." + j;
+    input.setAttribute("list", document.querySelector("#dl-mode-" + idx) ? "dl-mode-" + idx : "dl-mode-keys");
+    input.dataset.map = "";
+    td1.append(input);
+    const td2 = document.createElement("td");
+    const select = document.createElement("select");
+    select.name = "m." + idx + ".v." + j;
+    const sample = form.querySelector('select[name="m.new.v"]') ||
+      group.querySelector('select[name^="m.' + idx + '.v."]');
+    if (sample) {
+      Array.from(sample.options).forEach((o) => select.append(o.cloneNode(true)));
+    }
+    td2.append(select);
+    const td3 = document.createElement("td");
+    const del = document.createElement("label");
+    del.className = "inline";
+    const delCb = document.createElement("input");
+    delCb.type = "checkbox";
+    delCb.name = "m." + idx + ".k." + j + ".delete";
+    delCb.value = "1";
+    delCb.setAttribute("aria-label", tr("Удалить сопоставление"));
+    del.append(delCb, " " + tr("удалить"));
+    td3.append(del);
+    row.append(td1, td2, td3);
+    group.append(row);
+    bindCards(group.closest("table"));
+    bindChoices(input);
+    setSelect(select, s.value);
+    setFieldValue(input, s.name);
+  }
+
+  function applyMode(s, form) {
+    const targetSource = s.option || "programs";
+    let group = modeGroup(form, s.instance);
+    if (group) {
+      if (modeSource(group) !== targetSource) {
+        return trf("Режим Алисы «%s» уже настроен с другим источником значений.", s.instance);
+      }
+    } else {
+      const idx = nextGroupIndex(form, "m");
+      group = createModeGroup(form, idx, s, targetSource);
+      if (!group) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+    }
+    const idx = modeIndex(group);
+    const groupDelete = Array.from(group.querySelectorAll('input[type="checkbox"]')).find((el) => el.name === "m." + idx + ".delete");
+    if (groupDelete) {
+      setChecked(groupDelete, false);
+    }
+    const keyRe = new RegExp("^m\\." + idx + "\\.k\\.(\\d+)$");
+    const rows = Array.from(group.querySelectorAll("tr")).filter((tr) => !tr.classList.contains("mode-head"));
+    for (const tr of rows) {
+      const input = Array.from(tr.querySelectorAll("input")).find((i) => keyRe.test(i.name));
+      if (input && input.value === s.name) {
+        const del = tr.querySelector('input[type="checkbox"][name$=".delete"]');
+        if (del) {
+          setChecked(del, false);
+        }
+        const v = Array.from(tr.querySelectorAll("select")).find((el) => new RegExp("^m\\." + idx + "\\.v\\.").test(el.name));
+        if (v) {
+          setSelect(v, s.value);
+        }
+        return null;
+      }
+    }
+    for (const tr of rows) {
+      const del = tr.querySelector('input[type="checkbox"][name$=".delete"]');
+      if (del && del.checked) {
+        continue;
+      }
+      const input = Array.from(tr.querySelectorAll("input")).find((i) => keyRe.test(i.name));
+      if (input && input.value === "") {
+        const v = Array.from(tr.querySelectorAll("select")).find((el) => new RegExp("^m\\." + idx + "\\.v\\.").test(el.name));
+        setFieldValue(input, s.name);
+        if (v) {
+          setSelect(v, s.value);
+        }
+        return null;
+      }
+    }
+    addModeRow(group, form, idx, s, targetSource);
+    return null;
+  }
+
+  function fillRangeRow(row, s) {
+    const inst = rowField(row, /^r\.\d+\.instance$/);
+    if (inst) {
+      setSelect(inst, s.instance);
+    }
+    setFieldValue(rowField(row, /^r\.\d+\.option$/), s.name);
+    const unit = rowField(row, /^r\.\d+\.unit$/);
+    if (unit) {
+      setSelect(unit, s.unit || "");
+    }
+    [["min", s.min], ["max", s.max], ["precision", s.precision]].forEach(([suffix, value]) => {
+      if (value == null) {
+        return;
+      }
+      const input = rowField(row, new RegExp("^r\\.\\d+\\." + suffix + "$"));
+      if (input) {
+        setFieldValue(input, String(value));
+      }
+    });
+    return null;
+  }
+
+  function applyRange(s, form) {
+    const rows = Array.from(form.querySelectorAll("tr")).filter((tr) => rowField(tr, /^r\.\d+\.option$/));
+    for (const tr of rows) {
+      const opt = rowField(tr, /^r\.\d+\.option$/);
+      if (opt.value !== s.name) {
+        continue;
+      }
+      const del = tr.querySelector('input[type="checkbox"][name$=".delete"]');
+      if (del && del.checked) {
+        continue;
+      }
+      const inst = rowField(tr, /^r\.\d+\.instance$/);
+      if (inst && inst.value && inst.value !== s.instance) {
+        return trf("Параметр «%s» уже привязан к другому числу Алисы.", s.name);
+      }
+      return fillRangeRow(tr, s);
+    }
+    let row = rows.find((tr) => {
+      const opt = rowField(tr, /^r\.\d+\.option$/);
+      return opt.value === "" && !tr.querySelector('input[type="checkbox"][name$=".delete"]');
+    }) || null;
+    if (!row) {
+      if (!templates.range) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+      const next = nextGroupIndex(form, "r");
+      const clone = templates.range.node.cloneNode(true);
+      clone.dataset.draftAdded = "1";
+      renamePrefix(clone, "r", templates.range.index, next);
+      const table = form.querySelector("table");
+      (table.tBodies[0] || table).append(clone);
+      wire(clone);
+      row = clone;
+    }
+    return fillRangeRow(row, s);
+  }
+
+  function fillToggleRow(row, s) {
+    const inst = rowField(row, /^t\.\d+\.instance$/);
+    if (inst) {
+      setSelect(inst, s.instance);
+    }
+    const setting = rowField(row, /^t\.\d+\.setting$/);
+    if (setting) {
+      setFieldValue(setting, s.pause ? "" : s.name);
+    }
+    const on = rowField(row, /^t\.\d+\.on$/);
+    if (on) {
+      setFieldValue(on, s.on || "");
+    }
+    const off = rowField(row, /^t\.\d+\.off$/);
+    if (off) {
+      setFieldValue(off, s.off || "");
+    }
+    return null;
+  }
+
+  function applyToggle(s, form) {
+    const rows = Array.from(form.querySelectorAll("tr")).filter((tr) => rowField(tr, /^t\.\d+\.setting$/));
+    for (const tr of rows) {
+      const del = tr.querySelector('input[type="checkbox"][name$=".delete"]');
+      if (del && del.checked) {
+        continue;
+      }
+      const setting = rowField(tr, /^t\.\d+\.setting$/);
+      const inst = rowField(tr, /^t\.\d+\.instance$/);
+      if (s.pause) {
+        if (inst && inst.value === "pause" && setting.value === "") {
+          return fillToggleRow(tr, s);
+        }
+      } else if (setting.value === s.name) {
+        if (inst && inst.value && inst.value !== s.instance) {
+          return trf("Настройка «%s» уже привязана к другому переключателю.", s.name);
+        }
+        return fillToggleRow(tr, s);
+      }
+    }
+    let row = rows.find((tr) => {
+      if (tr.querySelector('input[type="checkbox"][name$=".delete"]')) {
+        return false;
+      }
+      const setting = rowField(tr, /^t\.\d+\.setting$/);
+      const inst = rowField(tr, /^t\.\d+\.instance$/);
+      return setting.value === "" && inst.value === "";
+    }) || null;
+    if (!row) {
+      if (!templates.toggle) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+      const next = nextGroupIndex(form, "t");
+      const clone = templates.toggle.node.cloneNode(true);
+      clone.dataset.draftAdded = "1";
+      renamePrefix(clone, "t", templates.toggle.index, next);
+      const table = form.querySelector("table");
+      (table.tBodies[0] || table).append(clone);
+      wire(clone);
+      row = clone;
+    }
+    return fillToggleRow(row, s);
+  }
+
+  function applyColor(s, form) {
+    const input = findField(form, s.field);
+    if (!input) {
+      return tr("В разделе «Цвет» нет нужного поля.");
+    }
+    setFieldValue(input, s.name);
+    return null;
+  }
+
+  function applyDefaultProgram(s, form) {
+    const select = form.querySelector('select[name="default_program"]');
+    if (!select) {
+      return tr("Не удалось перенести предложение в форму редактора.");
+    }
+    setSelect(select, s.name);
+    return null;
+  }
+
+  function applyOnOff(s, form) {
+    const select = form.querySelector('select[name="on_off"]');
+    if (!select) {
+      return tr("Не удалось перенести предложение в форму редактора.");
+    }
+    if (select.value && select.value !== "none" && select.value !== s.value) {
+      return tr("В редакторе уже выбрано другое действие «включи». Измените его или отклоните предложение.");
+    }
+    const setting = s.value === "power" ? findField(form, "power_setting") : null;
+    if (s.value === "power" && !setting) {
+      return tr("В форме нет полей питания через свойство прибора.");
+    }
+    setSelect(select, s.value);
+    const clearPower = () => {
+      ["power_setting", "power_on", "power_off", "power_state", "power_idle", "power_allowed"].forEach((name) => {
+        const el = findField(form, name);
+        if (el) {
+          setFieldValue(el, "");
+        }
+      });
+    };
+    if (s.value !== "power") {
+      clearPower();
+      return null;
+    }
+    setFieldValue(setting, s.name);
+    if (s.power) {
+      setFieldValue(findField(form, "power_on"), s.power.on || "");
+      setFieldValue(findField(form, "power_off"), s.power.off || "");
+      setFieldValue(findField(form, "power_state"), s.power.state || "");
+      setFieldValue(findField(form, "power_idle"), Array.isArray(s.power.idle) ? s.power.idle.join(", ") : "");
+      setFieldValue(findField(form, "power_allowed"), s.power.allowed || "");
+    }
+    return null;
+  }
+
+  function fillEventProperty(fs, idx, values) {
+    const table = fs.querySelector("table");
+    if (!table) {
+      return null;
+    }
+    const tbody = table.tBodies[0] || table;
+    const kRe = new RegExp("^p\\." + idx + "\\.k\\.(\\d+)$");
+    const vRe = new RegExp("^p\\." + idx + "\\.v\\.(\\d+)$");
+    const keys = Object.keys(values).sort();
+    for (const key of keys) {
+      let row = Array.from(tbody.querySelectorAll("tr")).find((tr) => {
+        const k = rowField(tr, kRe);
+        return k && k.value === "";
+      }) || null;
+      if (!row) {
+        if (!templates.propertyRow) {
+          return tr("Не удалось перенести предложение в форму редактора.");
+        }
+        const newRow = nextRowIndex(fs, "p." + idx + ".k.");
+        const clone = templates.propertyRow.node.cloneNode(true);
+        clone.dataset.draftAdded = "1";
+        renamePropertyRow(clone, templates.propertyRow.prop, idx, newRow);
+        tbody.append(clone);
+        wire(clone);
+        row = clone;
+      }
+      setFieldValue(rowField(row, kRe), key);
+      setFieldValue(rowField(row, vRe), values[key]);
+    }
+    return null;
+  }
+
+  function applyProperty(s, form) {
+    const sets = Array.from(form.querySelectorAll("fieldset"));
+    for (const fs of sets) {
+      const status = fs.querySelector('input[name^="p."][name$=".status"]');
+      if (status && status.value.trim() === s.name) {
+        return trf("Состояние «%s» уже используется другим свойством.", s.name);
+      }
+    }
+    let fs = sets.find((f) => {
+      const kind = f.querySelector('select[name^="p."][name$=".kind"]');
+      return kind && kind.value === "";
+    }) || null;
+    if (!fs) {
+      if (!templates.property) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+      const idx = nextGroupIndex(form, "p");
+      const clone = templates.property.node.cloneNode(true);
+      clone.dataset.draftAdded = "1";
+      renameProperty(clone, templates.property.index, idx);
+      const anchor = form.lastElementChild && form.lastElementChild.tagName === "P" ? form.lastElementChild : null;
+      form.insertBefore(clone, anchor);
+      wire(clone);
+      fs = clone;
+    }
+    const idx = groupIndex(fs, "p");
+    const kind = fs.querySelector('select[name^="p."][name$=".kind"]');
+    const known = s.property_type + "/" + s.instance;
+    const custom = s.property_type + "/*";
+    const desired = Array.from(kind.options).some((o) => o.value === known) ? known : custom;
+    setSelect(kind, desired);
+    if (desired === custom) {
+      setFieldValue(fs.querySelector('input[name^="p."][name$=".instance"]'), s.instance);
+    }
+    setFieldValue(fs.querySelector('input[name^="p."][name$=".status"]'), s.name);
+    if (s.property_type === "event") {
+      return fillEventProperty(fs, idx, s.values || {});
+    }
+    setFieldValue(fs.querySelector('input[name^="p."][name$=".unit"]'), s.unit || "");
+    const convert = fs.querySelector('select[name^="p."][name$=".convert"]');
+    const hasScale = s.scale != null || s.offset != null;
+    setSelect(convert, hasScale ? "custom" : (s.convert || ""));
+    const setNum = (suffix, value) => {
+      if (value == null) {
+        return;
+      }
+      const input = fs.querySelector('input[name="p.' + idx + '.' + suffix + '"]');
+      setFieldValue(input, String(value));
+    };
+    if (hasScale) {
+      setNum("scale", s.scale);
+      setNum("offset", s.offset);
+    }
+    if (s.convert === "weight_to_percent") {
+      setNum("volume", s.volume);
+    }
+    setNum("min", s.min);
+    setNum("max", s.max);
+    return null;
+  }
+
+  function levelInput(row, prefix) {
+    const re = new RegExp("^" + prefix + "\\.[0-9]+$");
+    return Array.from(row.querySelectorAll("input")).find((i) => re.test(i.name)) || null;
+  }
+
+  function levelEmpty(row, prefix) {
+    const re = new RegExp("^" + prefix + "\\.[0-9]+\\.empty$");
+    return Array.from(row.querySelectorAll('input[type="checkbox"]')).find((i) => re.test(i.name)) || null;
+  }
+
+  function applyLevel(s, form, prefix) {
+    const rows = Array.from(form.querySelectorAll(".level-row")).filter((row) => levelInput(row, prefix));
+    for (const row of rows) {
+      const input = levelInput(row, prefix);
+      if (input && input.value === s.name) {
+        setChecked(levelEmpty(row, prefix), s.value === "empty");
+        return null;
+      }
+    }
+    let row = rows.find((r) => {
+      const input = levelInput(r, prefix);
+      return input && input.value === "";
+    }) || null;
+    if (!row) {
+      const tpl = prefix === "f" ? templates.food : templates.water;
+      if (!tpl) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+      const next = nextGroupIndex(form, prefix);
+      const clone = tpl.node.cloneNode(true);
+      clone.dataset.draftAdded = "1";
+      renamePrefix(clone, prefix, tpl.index, next);
+      const last = rows.length ? rows[rows.length - 1] : null;
+      if (!last) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+      last.after(clone);
+      wire(clone);
+      row = clone;
+    }
+    setFieldValue(levelInput(row, prefix), s.name);
+    setChecked(levelEmpty(row, prefix), s.value === "empty");
+    return null;
+  }
+
+  function applyEvents(s, form) {
+    if (s.field === "food" || s.field === "water") {
+      return applyLevel(s, form, s.field === "food" ? "f" : "w");
+    }
+    const table = form.querySelector("table");
+    if (!table) {
+      return tr("Не удалось перенести предложение в форму редактора.");
+    }
+    const rows = Array.from(form.querySelectorAll("tr")).filter((tr) => rowField(tr, /^b\.\d+\.k$/) && rowField(tr, /^b\.\d+\.v$/));
+    for (const tr of rows) {
+      const key = rowField(tr, /^b\.\d+\.k$/);
+      if (key.value === s.name) {
+        setSelect(rowField(tr, /^b\.\d+\.v$/), s.value);
+        return null;
+      }
+    }
+    let row = rows.find((tr) => {
+      const key = rowField(tr, /^b\.\d+\.k$/);
+      return key.value === "";
+    }) || null;
+    if (!row) {
+      if (!templates.button) {
+        return tr("Не удалось перенести предложение в форму редактора.");
+      }
+      const next = nextGroupIndex(form, "b");
+      const clone = templates.button.node.cloneNode(true);
+      clone.dataset.draftAdded = "1";
+      renamePrefix(clone, "b", templates.button.index, next);
+      const tbody = table.tBodies[0] || table;
+      tbody.append(clone);
+      wire(clone);
+      row = clone;
+    }
+    setFieldValue(rowField(row, /^b\.\d+\.k$/), s.name);
+    setSelect(rowField(row, /^b\.\d+\.v$/), s.value);
+    return null;
+  }
+
+  function applySuggestion(s) {
+    const form = formFor(s.section);
+    if (!form) {
+      return trf("В редакторе нет раздела «%s»", sectionNames[s.section] || s.section);
+    }
+    switch (s.section) {
+    case "modes":
+      return applyMode(s, form);
+    case "ranges":
+      return applyRange(s, form);
+    case "toggles":
+      return applyToggle(s, form);
+    case "color":
+      return applyColor(s, form);
+    case "default_program":
+      return applyDefaultProgram(s, form);
+    case "on_off":
+      return applyOnOff(s, form);
+    case "properties":
+      return applyProperty(s, form);
+    case "events":
+      return applyEvents(s, form);
+    default:
+      return tr("Не удалось перенести предложение в форму редактора.");
+    }
+  }
+
+  function stripWrappers(node) {
+    node.querySelectorAll("input[list]").forEach((input) => {
+      const prev = input.previousElementSibling;
+      if (prev && prev.tagName === "SELECT" && Array.from(prev.options).some((o) => o.value === "\u0000other")) {
+        prev.remove();
+        input.hidden = false;
+      }
+    });
+    return node;
+  }
+
+  function captureTemplates() {
+    const out = {};
+    const capture = (node) => stripWrappers(node.cloneNode(true));
+    const findRow = (form, test) => form ? Array.from(form.querySelectorAll("tr")).find(test) || null : null;
+    const rf = formFor("ranges");
+    if (rf) {
+      const row = findRow(rf, (tr) => {
+        const opt = rowField(tr, /^r\.\d+\.option$/);
+        return opt && opt.value === "" && !tr.querySelector('input[type="checkbox"][name$=".delete"]');
+      });
+      if (row) {
+        out.range = { node: capture(row), index: groupIndex(row, "r") };
+      }
+    }
+    const tf = formFor("toggles");
+    if (tf) {
+      const row = findRow(tf, (tr) => {
+        const setting = rowField(tr, /^t\.\d+\.setting$/);
+        return setting && setting.value === "" && !tr.querySelector('input[type="checkbox"][name$=".delete"]');
+      });
+      if (row) {
+        out.toggle = { node: capture(row), index: groupIndex(row, "t") };
+      }
+    }
+    const ef = formFor("events");
+    if (ef) {
+      const row = findRow(ef, (tr) => {
+        const key = rowField(tr, /^b\.\d+\.k$/);
+        return key && key.value === "";
+      });
+      if (row) {
+        out.button = { node: capture(row), index: groupIndex(row, "b") };
+      }
+      const levelRows = Array.from(ef.querySelectorAll(".level-row"));
+      const food = levelRows.find((r) => {
+        const input = levelInput(r, "f");
+        return input && input.value === "";
+      });
+      if (food) {
+        out.food = { node: capture(food), index: groupIndex(food, "f") };
+      }
+      const water = levelRows.find((r) => {
+        const input = levelInput(r, "w");
+        return input && input.value === "";
+      });
+      if (water) {
+        out.water = { node: capture(water), index: groupIndex(water, "w") };
+      }
+    }
+    const pf = formFor("properties");
+    if (pf) {
+      const fs = Array.from(pf.querySelectorAll("fieldset")).find((f) => {
+        const kind = rowField(f, /^p\.\d+\.kind$/);
+        return kind && kind.value === "";
+      });
+      if (fs) {
+        out.property = { node: capture(fs), index: groupIndex(fs, "p") };
+        const row = Array.from(fs.querySelectorAll("tr")).find((tr) => {
+          const key = rowField(tr, /^p\.\d+\.k\.\d+$/);
+          return key && key.value === "";
+        });
+        if (row) {
+          const name = rowField(row, /^p\.\d+\.k\.\d+$/).name;
+          const m = name.match(/^p\.(\d+)\.k\.(\d+)$/);
+          if (m) {
+            out.propertyRow = { node: capture(row), prop: Number(m[1]), row: Number(m[2]) };
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  templates = captureTemplates();
+
+  accept.addEventListener("click", () => {
+    const selected = suggestions.filter((s) => !s.configured && s._selected);
+    if (selected.length === 0) {
+      return;
+    }
+    let applied = 0;
+    let failed = 0;
+    for (const s of selected) {
+      s._error = "";
+      const err = applySuggestion(s);
+      if (err) {
+        s._error = err;
+        failed++;
+      } else {
+        applied++;
+        suggestions = suggestions.filter((x) => x !== s);
+      }
+    }
+    if (failed === 0) {
+      setStatus(trf("Принято сопоставлений: %s", applied), false);
+    } else if (applied > 0) {
+      setStatus(trf("Принято сопоставлений: %s. Не удалось применить: %s.", applied, failed), true);
+    } else {
+      setStatus(trf("Не удалось применить предложения: %s.", failed), true);
+    }
+    render();
+  });
+
+  rejectAll.addEventListener("click", () => {
+    suggestions = [];
+    serverEmpty = false;
+    setStatus(tr("Все предложения отклонены."), false);
+    render();
+  });
+
   closeBtn.addEventListener("click", () => {
     card.hidden = true;
     suggestions = [];
+    serverEmpty = false;
+    empty.hidden = true;
+    groups.replaceChildren();
+    clearStatus();
+  });
+
+  btn.addEventListener("click", async () => {
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = tr("Загрузка…");
+    clearStatus();
+    try {
+      const token = editor.querySelector('input[name="csrf"]');
+      const res = await fetch("/devices/" + encodeURIComponent(deviceID) + "/profile/suggest", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": token ? token.value : "", Accept: "application/json" },
+      });
+      if (!res.ok) {
+        throw new Error("status");
+      }
+      const data = await res.json();
+      suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
+      suggestions.forEach((s) => {
+        s._selected = !s.configured;
+        s._error = "";
+      });
+      serverEmpty = suggestions.length === 0;
+      card.hidden = false;
+      render();
+    } catch (e) {
+      setStatus(tr("Не удалось получить предложения. Проверьте связь со шлюзом и попробуйте ещё раз."), true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
   });
 })();

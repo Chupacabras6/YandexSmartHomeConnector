@@ -33,6 +33,7 @@ type fakeTV struct {
 	conn    *websocket.Conn
 	subs    map[string]string
 	got     []string
+	active  int
 	volume  int
 	mute    bool
 	app     string
@@ -51,6 +52,14 @@ func newFakeTV(t *testing.T) *fakeTV {
 	f := &fakeTV{approve: true, volume: 10, app: liveTVApp, channel: "ch5", play: "playing"}
 	up := websocket.Upgrader{}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.active++
+		f.mu.Unlock()
+		defer func() {
+			f.mu.Lock()
+			f.active--
+			f.mu.Unlock()
+		}()
 		ws, err := up.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -203,6 +212,14 @@ func (f *fakeTV) requests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.got)
+}
+
+// idle сообщает, что сервер уже отпустил все соединения и не допишет запрос
+// от старого клиента после снимка списка запросов.
+func (f *fakeTV) idle() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.active == 0
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {
@@ -382,6 +399,7 @@ func TestCertPin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "tv.json"), []byte(strings.ReplaceAll(string(data), want, old)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "старое соединение закрыто", f.idle)
 	before := len(f.requests())
 	set, stop = run(t, Config{ID: "tv", Host: f.host(), Dir: dir})
 	defer stop()

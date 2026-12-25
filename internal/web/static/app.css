@@ -141,6 +141,7 @@ details.field[open]>summary::before{content:"▾ "}
 details.field[open]>summary{margin-bottom:8px}
 .dirty{border-color:var(--note)!important}
 .dirty>h2::after,.dirty>h3::after,.dirty>summary h2::after,.dirty>summary h3::after{content:" · не сохранено";color:var(--note);font-size:80%;font-weight:normal}
+html[lang="en"] .dirty>h2::after,html[lang="en"] .dirty>h3::after,html[lang="en"] .dirty>summary h2::after,html[lang="en"] .dirty>summary h3::after{content:" · unsaved"}
 details.editor-section>summary{display:flex;align-items:flex-start}
 details.editor-section>summary h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:0;flex:1;min-width:0}
 .section-meta{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;font-weight:400;color:var(--muted)}
